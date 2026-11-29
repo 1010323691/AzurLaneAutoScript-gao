@@ -50,6 +50,11 @@ ROTATE_KEY_TO_TAB = {
     3: 'training',
     1: 'rest',
 }
+# Dorm tab of the fleet fighting all battles (fleet order fleet1_all_fleet2_standby), decided by its recover setting
+RECOVER_TO_TAB = {
+    'dormitory_floor_1': 'training',
+    'dormitory_floor_2': 'rest',
+}
 
 
 def parse_ships(conditions, recovers):
@@ -253,17 +258,29 @@ def emotion_apply(emotion, result):
         if order == FLEET_ORDER_ROTATE:
             order = 'fleet1_mob_fleet2_boss'
         roles = FLEET_ORDER_ROLE.get(order)
-        if roles is None or any(role not in ROLE_TO_TAB for role in roles):
-            logger.warning(f'Emotion sync requires mob fleet and boss fleet, but fleet order is {order}')
-            return False
-        # Dorm is arranged for another task rotating mob fleet, training is its fleet 3, not the boss fleet
-        tasks = rotate_tasks(config.data, [fleet.number for fleet in emotion.fleets],
-                             exclude_task=config.task.command)
-        if tasks:
-            logger.warning(f'Dorm holds mob fleets of {tasks} rotating mob fleet 1 and 3, '
-                           f'skip emotion sync of {config.task.command}')
-            return False
-        targets = [(fleet, ROLE_TO_TAB[roles[fleet.fleet - 1]]) for fleet in emotion.fleets]
+        if roles is not None and 'all' in roles:
+            # One fleet fights all battles, no mob or boss role, use the dorm floor in its recover setting
+            fleet = emotion.fleets[roles.index('all')]
+            tab = RECOVER_TO_TAB.get(fleet.recover)
+            if tab is None:
+                logger.warning(f'Emotion sync of fleet order {order} requires fleet {fleet.key} '
+                               f'recover setting in dormitory, but it is {fleet.recover}')
+                return False
+            targets = [(fleet, tab)]
+            # Only one fleet, no boss fleet to compare with
+            switching = True
+        else:
+            if roles is None or any(role not in ROLE_TO_TAB for role in roles):
+                logger.warning(f'Emotion sync requires mob fleet and boss fleet, but fleet order is {order}')
+                return False
+            # Dorm is arranged for another task rotating mob fleet, training is its fleet 3, not the boss fleet
+            tasks = rotate_tasks(config.data, [fleet.number for fleet in emotion.fleets],
+                                 exclude_task=config.task.command)
+            if tasks:
+                logger.warning(f'Dorm holds mob fleets of {tasks} rotating mob fleet 1 and 3, '
+                               f'skip emotion sync of {config.task.command}')
+                return False
+            targets = [(fleet, ROLE_TO_TAB[roles[fleet.fleet - 1]]) for fleet in emotion.fleets]
 
     emotion.update()
     settings = {}

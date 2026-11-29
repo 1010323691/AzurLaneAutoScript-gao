@@ -464,6 +464,11 @@ class CampaignRun(CampaignEvent):
         if getattr(self.config, 'FLEET_ORDER_ROTATE', False):
             # Mob fleets in dorm, boss fleet is not
             numbers = [self.config.FLEET_ROTATE_BASE, self.config.Fleet_Fleet3]
+        elif self.config.Fleet_FleetOrder == 'fleet1_all_fleet2_standby':
+            # Only the fleet fighting all battles is synced, see emotion_apply()
+            numbers = [self.config.Fleet_Fleet1]
+        elif self.config.Fleet_FleetOrder == 'fleet1_standby_fleet2_all':
+            numbers = [self.config.Fleet_Fleet2]
         else:
             numbers = [n for n in [self.config.Fleet_Fleet1, self.config.Fleet_Fleet2] if n]
         if emotion_synced_recently(status_read(self.config.config_name), numbers, EMOTION_SYNC_INTERVAL):

@@ -116,10 +116,34 @@ class TestEmotionApply(ConfigTestBase):
         self.assertEqual(self.emotion_of('Main')['Fleet1Value'], 33)
         self.assertEqual(self.emotion_of('Main')['Fleet2Value'], 44)
 
-    def test_standby_order_not_synced(self):
+    def test_all_order_not_in_dorm(self):
+        # Fleet fighting all battles is not in dorm, no tab to read
         self.config('Main').cross_set('Main.Fleet.FleetOrder', 'fleet1_all_fleet2_standby')
         self.assertFalse(emotion_apply(Emotion(self.config('Main')), RESULT))
         self.assertEqual(self.emotion_of('Main')['Fleet1Value'], 119)
+
+    def test_all_order_floor_2(self):
+        config = self.config('Main')
+        config.cross_set('Main.Fleet.FleetOrder', 'fleet1_all_fleet2_standby')
+        config.cross_set('Main.Emotion.Fleet1Recover', 'dormitory_floor_2')
+        self.assertTrue(emotion_apply(Emotion(self.config('Main')), RESULT))
+        emotion = self.emotion_of('Main')
+        self.assertEqual(emotion['Fleet1Value'], 44)
+        self.assertEqual(emotion['Fleet1Recover'], 'dormitory_floor_2')
+        # Standby fleet not synced
+        self.assertEqual(emotion['Fleet2Value'], 119)
+        status = sortie_status.status_read(self.name)[sortie_status.EMOTION_SYNC_KEY]
+        self.assertEqual(list(status['fleets']), ['1'])
+        self.assertFalse(status['reversed'])
+
+    def test_all_order_floor_1(self):
+        config = self.config('Main')
+        config.cross_set('Main.Fleet.FleetOrder', 'fleet1_standby_fleet2_all')
+        config.cross_set('Main.Emotion.Fleet2Recover', 'dormitory_floor_1')
+        self.assertTrue(emotion_apply(Emotion(self.config('Main')), RESULT))
+        emotion = self.emotion_of('Main')
+        self.assertEqual(emotion['Fleet2Value'], 33)
+        self.assertEqual(emotion['Fleet1Value'], 119)
 
     def test_unknown_speed(self):
         self.assertTrue(emotion_apply(Emotion(self.config('Main')), {'training': (33, 45), 'rest': None}))
@@ -202,6 +226,7 @@ class FakeTask:
 class FakeRunConfig:
     Fleet_Fleet1 = 1
     Fleet_Fleet2 = 2
+    Fleet_FleetOrder = 'fleet1_mob_fleet2_boss'
 
     def __init__(self, command='Main'):
         self.task = FakeTask(command)
@@ -265,6 +290,22 @@ class TestEmotionSyncRetry(unittest.TestCase):
                 with patch('module.campaign.run.status_read', return_value={sortie_status.EMOTION_SYNC_KEY: sync}):
                     self.run_of('Event').emotion_sync_start()
                 self.assertEqual(sync_call.call_count, called)
+
+    @patch.object(EmotionSync, '__init__', lambda self, config, device: None)
+    def test_start_synced_recently_all_order(self):
+        # Only the fleet fighting all battles is synced
+        now = datetime.now().replace(microsecond=0)
+        sync = {'time': str(now - timedelta(minutes=3)), 'fleets': {'1': {}}}
+        with patch.object(EmotionSync, 'emotion_sync', return_value=True) as sync_call:
+            with patch('module.campaign.run.status_read', return_value={sortie_status.EMOTION_SYNC_KEY: sync}):
+                run = self.run_of()
+                run.config.Fleet_FleetOrder = 'fleet1_all_fleet2_standby'
+                run.emotion_sync_start()
+                self.assertEqual(sync_call.call_count, 0)
+                run = self.run_of()
+                run.config.Fleet_FleetOrder = 'fleet1_standby_fleet2_all'
+                run.emotion_sync_start()
+                self.assertEqual(sync_call.call_count, 1)
 
     @patch.object(EmotionSync, '__init__', lambda self, config, device: None)
     def test_start_in_map(self):
