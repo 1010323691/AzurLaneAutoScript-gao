@@ -144,6 +144,9 @@ class FakeFleet(Fleet):
     def handle_ambush(self):
         return False
 
+    def handle_manjuu(self):
+        return False
+
     def handle_mystery(self, button=None):
         return False
 

@@ -227,6 +227,7 @@ class FakeBattleStatus(Combat):
         self.config = FakeConfig()
         self.device = FakeDevice()
         self.appearing = set()
+        self.interval_timer = {}
 
     def is_combat_executing(self):
         return 'PAUSE' in self.appearing

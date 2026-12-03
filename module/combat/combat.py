@@ -170,6 +170,8 @@ class Combat(Level, HPBalancer, Retirement, SubmarineCall, CombatAuto, CombatMan
             return PAUSE_Ritual
         if PAUSE_Bullet.match_template_color(self.device.image, offset=(10, 10)):
             return PAUSE_Bullet
+        if PAUSE_Angel.match_template_color(self.device.image, offset=(10, 10)):
+            return PAUSE_Angel
         return False
 
     def handle_combat_quit(self, offset=(20, 20), interval=3):
@@ -235,6 +237,10 @@ class Combat(Level, HPBalancer, Retirement, SubmarineCall, CombatAuto, CombatMan
             return True
         if QUIT_Ritual.match_luma(self.device.image, offset=offset):
             self.device.click(QUIT_Ritual)
+            timer.reset()
+            return True
+        if QUIT_Angel.match_luma(self.device.image, offset=offset):
+            self.device.click(QUIT_Angel)
             timer.reset()
             return True
         return False
@@ -552,7 +558,7 @@ class Combat(Level, HPBalancer, Retirement, SubmarineCall, CombatAuto, CombatMan
     def handle_exp_info(self):
         """
         Returns:
-            bool:
+            bool: If an EXP screen is detected, including while waiting to retry.
         """
         if self.is_combat_executing():
             return False
@@ -561,12 +567,16 @@ class Combat(Level, HPBalancer, Retirement, SubmarineCall, CombatAuto, CombatMan
             # EXP_INFO_* are color checks, EXP_INFO_B may match GET_SHIP animation of an S battle.
             # Exp info has the same grade as battle status, if battle status is known.
             if self.battle_status_grade and grade != self.battle_status_grade:
-                if mismatched is None and self.appear(button):
+                if mismatched is None and self.appear(button, threshold=30):
                     mismatched = button
                 continue
-            if self.appear_then_click(button):
+            if self.appear(button, threshold=30):
                 self._exp_info_grade_timer.clear()
-                self.device.sleep((0.25, 0.5))
+                # Keep handling this screen while throttling animation-skip clicks.
+                timer = self.get_interval_timer(button, interval=1, renew=True)
+                if timer.reached():
+                    self.device.click(button)
+                    timer.reset()
                 return True
 
         # Misread exp info flashes during animations, but a real one stays.

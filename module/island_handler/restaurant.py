@@ -1,5 +1,3 @@
-from datetime import datetime, timedelta
-
 import cv2
 import numpy as np
 from yaml import safe_load
@@ -8,8 +6,7 @@ import module.config.server as server
 from module.base.button import ButtonGrid
 from module.base.decorator import cached_property
 from module.base.timer import Timer
-from module.base.utils import color_mask, color_similar
-from module.config.utils import get_server_next_update
+from module.base.utils import area_offset, color_mask, color_similar
 from module.island.assets import ISLAND_CLICK_SAFE_AREA
 from module.island.data import (
     DIC_ISLAND_ITEM,
@@ -25,10 +22,10 @@ from module.island.utils import (
     production_place_name_with_id,
 )
 from module.island_handler.assets import *
-from module.island_handler.dock import IslandDock
+from module.island_handler.dock import DOCK_GRADES, IslandDock, dock_grade_key, dock_identity_set
 from module.island_handler.restaurant_config import (
     RESTAURANT_IDS,
-    WAITRESS_ANY,
+    WAITRESS_BUSINESS_GRADE,
     WAITRESS_NONE,
     get_config_key,
     get_menu_reserve_items,
@@ -41,21 +38,23 @@ from module.logger import logger
 from module.ocr.ocr import Digit
 from module.statistics.item import Item, ItemGrid
 
-RESTAURANT_SWIPE_AREA = (583, 208, 1023, 400)
+RESTAURANT_MENU_AREA = (583, 203, 1024, 411)
+# Drag between the last dish and the scrollbar so the ADB stop tap misses both.
+RESTAURANT_MENU_DRAG_AREA = (1028, 222, 1033, 392)
+RESTAURANT_SCROLL_AREA = (1040, 207, 1043, 407)
+RESTAURANT_EVENT_OFFSET = 150
 _RESTAURANT_ITEM_IDS = {
     item_id
     for menu in DIC_ISLAND_RESTAURANT_MENU_TO_RECIPE.values()
     for item_id in menu.keys()
 }
-# Seasonal restaurant recipes are kept in the general recipe table instead of
-# the current menu rotation.  Their item data marks them as restaurant food
-# with manage_influence=250, so derive these entries from the same business
-# data rather than maintaining a second list of historical IDs.
+# Include dishes from past seasons using the recipe's restaurant category.
+# Influence affects sales quantity and is also nonzero for some factory products.
 _RESTAURANT_ITEM_IDS.update(
     item_id
     for recipe in DIC_ISLAND_RECIPE.values()
+    if recipe['attribute'] == 4
     for item_id in recipe.get('commission_product', {})
-    if DIC_ISLAND_ITEM.get(item_id, {}).get('manage_influence') == 250
 )
 ISLAND_RESTAURANT_ITEM_ORDER_PRICE = {
     DIC_ISLAND_ITEM[item_id]['name']['en'].replace(' ', '_'): {
@@ -76,8 +75,33 @@ def restaurant_item_log_text(item, sell_amount=None):
     return f'{name} ({detail})'
 
 
-class WaitressOccupied(Exception):
-    pass
+def waitress_requests_match(requests, identities, blacklist=()):
+    """Check whether zero, one, or two distinct identities fit the requests."""
+    requests = [request for request in requests if request != WAITRESS_NONE]
+    identities = list(identities)
+    blacklist = set(blacklist)
+    if len(requests) > 2 or len(identities) > len(requests):
+        return False
+    if len(identities) != len(set(identities)):
+        return False
+    if any(identity in blacklist or identity in (None, '', 'unknown') for identity in identities):
+        return False
+    if not identities:
+        return True
+
+    def match(request, identity):
+        allowed = None if request == WAITRESS_BUSINESS_GRADE else dock_identity_set(request)
+        return identity != 'Workerjuu' if allowed is None else identity in allowed
+
+    if len(identities) == 1:
+        return any(match(request, identities[0]) for request in requests)
+    if len(requests) != 2:
+        return False
+    return (
+        match(requests[0], identities[0]) and match(requests[1], identities[1])
+    ) or (
+        match(requests[0], identities[1]) and match(requests[1], identities[0])
+    )
 
 
 class RestaurantItem(Item):
@@ -174,23 +198,31 @@ class IslandRestaurant(IslandDock):
     def is_in_island_restaurant(self):
         return self.appear(ISLAND_RESTAURANT_CHECK, offset=(0, 20))
 
-    @cached_property
-    def restaurant_has_event(self):
-        return self.appear(ISLAND_RESTAURANT_EVENT_CHECK, offset=(20, 20))
+    def restaurant_layout_ready(self):
+        # The revenue coin becomes readable as the dock overlay fades out.
+        if not self.appear(ISLAND_RESTAURANT_ANIMATION_CHECK, offset=(-170, -20, 20, 20)):
+            return False
+        # The rounded left edge of the revenue field moves with the menu.
+        marker = ISLAND_RESTAURANT_MENU_POSITION
+        if not self.match_template_color(marker, offset=(-20, -4, RESTAURANT_EVENT_OFFSET + 20, 4)):
+            return False
+        dx = marker.button[0] - marker.area[0]
+        return abs(dx) <= 1 or abs(dx - RESTAURANT_EVENT_OFFSET) <= 1
 
-    # 364 and 214
     @cached_property
     def _restaurant_offset_x(self):
-        if self.restaurant_has_event:
-            offset = 150
-        else:
-            offset = 0
+        offset = RESTAURANT_EVENT_OFFSET if self.appear(ISLAND_RESTAURANT_EVENT_CHECK, offset=(20, 20)) else 0
         logger.attr('restaurant_offset_x', offset)
         return offset
 
-    @cached_property
+    @property
+    def restaurant_has_event(self):
+        return self._restaurant_offset_x == RESTAURANT_EVENT_OFFSET
+
+    @property
     def _restaurant_offset(self):
-        return (self._restaurant_offset_x - 20, -20, self._restaurant_offset_x + 20, 20)
+        dx = self._restaurant_offset_x
+        return (dx - 20, -20, dx + 20, 20)
 
     def receive_revenue(self):
         confirm_timer = Timer(1, count=3)
@@ -206,7 +238,8 @@ class IslandRestaurant(IslandDock):
                 confirm_timer.reset()
                 continue
             # End
-            if (self.appear(ISLAND_RESTAURANT_RECOMMEND, offset=self._restaurant_offset)
+            # The start label is also visible while the button is disabled.
+            if (ISLAND_RESTAURANT_START.match_luma(self.device.image, offset=self._restaurant_offset)
                     or self.restaurant_resting()):
                 if confirm_timer.reached():
                     return True
@@ -218,25 +251,62 @@ class IslandRestaurant(IslandDock):
             button_shape=(83, 87), grid_shape=(5, 2), name='restaurant_grid'
         )
 
+    def restaurant_menu_scrollable(self):
+        area = area_offset(RESTAURANT_SCROLL_AREA, (self._restaurant_offset_x, 0))
+        return self.image_color_count(area, color=(145, 146, 146), threshold=30, count=20)
+
+    def _restaurant_menu_grid_aligned(self, bottom, scrollable):
+        grid = self.restaurant_grid.move((0, 24)) if bottom else self.restaurant_grid
+        # Each item frame has a dark blue notch. Its second row rounds one pixel lower.
+        expected = np.array([grid[0, 0].area[1] + 4, grid[0, 1].area[1] + 5])
+        rows = [set(), set()]
+        for column in range(5):
+            x = grid[column, 0].area[0]
+            strip = self.image_crop((x + 22, 203, x + 64, 337), copy=False)
+            mask = color_mask(strip, (32, 68, 94), threshold=30)
+            _, _, components, _ = cv2.connectedComponentsWithStats(mask)
+            for left, top, width, height, _ in components[1:]:
+                # A white highlight covers the left half while the right edge stays at card x57.
+                right = left + width - 1
+                if not (8 <= width <= 34 and 2 <= height <= 6 and abs(right - 35) <= 1):
+                    continue
+                distance = np.abs(expected - (203 + top))
+                row = int(np.argmin(distance))
+                if distance[row] > 1:
+                    return False
+                rows[row].add(column)
+        return bool(rows[0]) and (not scrollable or len(rows[0]) == 5 and bool(rows[1]))
+
+    def _restaurant_menu_to_end(self, bottom):
+        marker = ISLAND_RESTAURANT_SCROLL_BOTTOM if bottom else ISLAND_RESTAURANT_SCROLL_TOP
+        dx = self._restaurant_offset_x
+        interval = Timer(1)
+        for _ in self.loop(timeout=6):
+            scrollable = self.restaurant_menu_scrollable()
+            if not scrollable:
+                if self._restaurant_menu_grid_aligned(bottom=False, scrollable=False):
+                    return not bottom
+                continue
+            offset = (dx - 20, 0, dx + 20, 0)
+            if self.match_template_color(marker, offset=offset):
+                if self._restaurant_menu_grid_aligned(bottom, scrollable):
+                    return True
+                continue
+            if interval.reached():
+                grid = self.restaurant_grid if bottom else self.restaurant_grid.move((0, 24))
+                viewport = area_offset(RESTAURANT_MENU_AREA, (dx, 0))
+                box = area_offset(RESTAURANT_MENU_DRAG_AREA, (dx, 0))
+                self.island_list_drag(grid, viewport, box, -160 if bottom else 160,
+                                      name=f'{marker.name}_DRAG', adb_distance=150)
+                interval.reset()
+        logger.warning('Failed to reach the restaurant menu end')
+        return False
+
     def swipe_top_to_bottom(self):
-        if not self.match_template_color(ISLAND_RESTAURANT_SCROLL_TOP, offset=self._restaurant_offset):
-            return False
-        box = (RESTAURANT_SWIPE_AREA[0] + self._restaurant_offset_x, RESTAURANT_SWIPE_AREA[1],
-               RESTAURANT_SWIPE_AREA[2] + self._restaurant_offset_x, RESTAURANT_SWIPE_AREA[3])
-        self.device.swipe_vector((0, -150), box=box, padding=-5)
-        for _ in self.loop(timeout=0.8):
-            pass
-        return True
+        return self._restaurant_menu_to_end(bottom=True)
 
     def swipe_bottom_to_top(self):
-        if not self.match_template_color(ISLAND_RESTAURANT_SCROLL_BOTTOM, offset=self._restaurant_offset):
-            return False
-        box = (RESTAURANT_SWIPE_AREA[0] + self._restaurant_offset_x, RESTAURANT_SWIPE_AREA[1],
-               RESTAURANT_SWIPE_AREA[2] + self._restaurant_offset_x, RESTAURANT_SWIPE_AREA[3])
-        self.device.swipe_vector((0, 150), box=box, padding=-5)
-        for _ in self.loop(timeout=0.8):
-            pass
-        return True
+        return self._restaurant_menu_to_end(bottom=False)
 
     def scan_item_grid(self, grid: ButtonGrid):
         item_grid = RestaurantItemGrid(grid)
@@ -248,13 +318,16 @@ class IslandRestaurant(IslandDock):
     def scan_all_items(self):
         items = []
         items_set = set()
-        self.swipe_bottom_to_top()
+        if not self.swipe_bottom_to_top():
+            return []
         result = self.scan_item_grid(self.restaurant_grid)
         for item in result:
             if item.name not in items_set:
                 items.append(item)
                 items_set.add(item.name)
-        if self.swipe_top_to_bottom():
+        if self.restaurant_menu_scrollable():
+            if not self.swipe_top_to_bottom():
+                return []
             result = self.scan_item_grid(self.restaurant_grid.move((0, 24)))
             for item in result:
                 if item.name not in items_set:
@@ -379,89 +452,112 @@ class IslandRestaurant(IslandDock):
         return self.appear(ISLAND_RESTAURANT_RESTING, offset=self._restaurant_offset)
 
     def choose_waitress(self):
-        waitress_list = list(get_waitress_slots(self.config, self.working_restaurant_id))
+        self.waitress_occupied = False
         active_waitresses = [
-            waitress for waitress in waitress_list
+            waitress for waitress in get_waitress_slots(self.config, self.working_restaurant_id)
             if waitress != WAITRESS_NONE
         ]
-        if not active_waitresses:
+        if not active_waitresses or len(active_waitresses) > 2:
             return False
-        unavailable_waitress_list = set(self.unavailable_waitress_list())
-        named_waitresses = [
-            waitress for waitress in active_waitresses
-            if waitress not in (WAITRESS_ANY, WAITRESS_NONE)
-        ]
-        all_named_waitresses = set(named_waitresses)
-        selected_waitresses = set()
-        if unavailable_waitress_list:
-            logger.warning(f"Unavailable waitress list: {sorted(unavailable_waitress_list)}")
-        for _ in self.loop():
-            if self.appear_then_click(ISLAND_RESTAURANT_SELECT_CHARACTER, offset=self._restaurant_offset, interval=2):
-                continue
+
+        blacklist = set(self.unavailable_waitress_list())
+        required = {waitress for waitress in active_waitresses if waitress != WAITRESS_BUSINESS_GRADE}
+        if blacklist:
+            logger.warning(f"Unavailable waitress list: {sorted(blacklist)}")
+        if required & blacklist:
+            logger.warning(f"Required waitresses are blacklisted: {sorted(required & blacklist)}")
+            return False
+
+        for _ in self.loop(timeout=10):
             if self.is_in_island_dock():
                 break
-        success = True
-        restaurant = production_place_name_with_id(self.working_restaurant_id)
-        for waitress in named_waitresses:
-            if waitress in unavailable_waitress_list:
-                logger.warning(
-                    f"Waitress {waitress} is already assigned to another restaurant, "
-                    f"skip it for restaurant {restaurant}"
-                )
-                unavailable_waitress_list.remove(waitress)
+            if self.appear_then_click(ISLAND_RESTAURANT_SELECT_CHARACTER, offset=self._restaurant_offset, interval=2):
                 continue
-            candidate = self.island_dock_find_character(waitress)
-            if candidate is not None and candidate.status == 'free':
-                self.island_dock_select_one(candidate.button)
-                selected_waitresses.add(candidate.identity)
-                continue
-
-            if candidate is not None:
-                time_until_update = get_server_next_update("00:00") - datetime.now()
-                if time_until_update >= timedelta(hours=8):
-                    logger.warning(
-                        f"Waitress {waitress} not available, delaying restaurant "
-                        f"{restaurant} for 8 hours"
-                    )
-                    self.ui_back(check_button=self.is_in_island_restaurant)
-                    raise WaitressOccupied(
-                        f"Waitress {waitress} is occupied, delaying restaurant "
-                        f"{restaurant} for 8 hours"
-                    )
-
-            self.ensure_dock_page_at_top()
-            fallback_blacklist = (
-                unavailable_waitress_list
-                | selected_waitresses
-                | all_named_waitresses
-            )
-            candidate = self.island_dock_find_character_with_blacklist(fallback_blacklist)
-            if candidate is None:
-                success = False
-            else:
-                self.island_dock_select_one(candidate.button)
-                selected_waitresses.add(candidate.identity)
-
-        for _ in range(active_waitresses.count(WAITRESS_ANY)):
-            blacklist = unavailable_waitress_list | selected_waitresses | all_named_waitresses
-            candidate = self.island_dock_find_character_with_blacklist(blacklist)
-            if candidate is None:
-                success = False
-            else:
-                self.island_dock_select_one(candidate.button)
-                selected_waitresses.add(candidate.identity)
-        if not success:
-            logger.warning("Failed to choose waitress")
-            self.ui_back(check_button=self.is_in_island_restaurant)
         else:
-            self.island_dock_select_confirm(check_button=self.is_in_island_restaurant, skip_first=False)
-        return success
+            logger.warning('Failed to enter restaurant character selection')
+            return False
+
+        selected = set()
+        fallback_grades = {}
+        fallback_targets = None
+
+        def handle_page(characters):
+            while True:
+                occupied = {
+                    character.identity for character in characters
+                    if character.status == 'occupied'
+                }
+                if required & occupied:
+                    self.waitress_occupied = True
+                    logger.warning(f"Required waitresses are occupied: {sorted(required & occupied)}")
+                    return False
+
+                for character in characters:
+                    if self.is_button_selected(character.button, color=(19, 181, 231)):
+                        if character.status != 'free':
+                            return False
+                        selected.add(character.identity)
+
+                if not waitress_requests_match(active_waitresses, selected, blacklist):
+                    logger.warning("Selected waitresses do not satisfy restaurant requests")
+                    return False
+                if len(selected) == len(active_waitresses):
+                    return True
+
+                for character in sorted(characters, key=dock_grade_key):
+                    if character.identity in selected or character.status != 'free':
+                        continue
+                    # Check both assignments. An automatic choice must not
+                    # consume the only character suitable for a named role.
+                    if not waitress_requests_match(
+                            active_waitresses, selected | {character.identity}, blacklist):
+                        continue
+                    if character.identity not in required:
+                        if fallback_targets is None:
+                            grade = dock_grade_key(character)
+                            if grade > DOCK_GRADES.index('A'):
+                                # Cache identities and grades; rescan buttons for fallback.
+                                fallback_grades[character.identity] = grade
+                                continue
+                        elif character.identity not in fallback_targets:
+                            continue
+                    if not self.island_dock_select_one(character.button):
+                        logger.warning("Failed to select waitress, cancel restaurant")
+                        return False
+                    selected.add(character.identity)
+                    if len(selected) == len(active_waitresses):
+                        return True
+                    # Even on the same page, discard buttons after a click.
+                    characters = self.island_dock_scan_page()
+                    if not characters:
+                        return False
+                    break
+                else:
+                    return None
+
+        success, completed = self.island_dock_search(handle_page, descending=True)
+        if (success is None and completed and required <= selected
+                and all(grade < len(DOCK_GRADES) for grade in fallback_grades.values())):
+            remaining = len(active_waitresses) - len(selected)
+            fallback_targets = set(sorted(
+                (identity for identity in fallback_grades if identity not in selected),
+                key=fallback_grades.get,
+            )[:remaining])
+            if len(fallback_targets) == remaining:
+                success, _ = self.island_dock_search(handle_page, descending=None, reverse=True)
+        if success is not True:
+            logger.warning("Failed to choose waitress")
+            self.island_dock_quit()
+            return False
+        self.island_dock_select_confirm(check_button=self.restaurant_layout_ready, skip_first=False)
+        return True
 
     def select_dishes(self):
         plan = self.get_sell_plan()
         if not plan:
             return False
-        self.swipe_bottom_to_top()
+        if not self.swipe_bottom_to_top():
+            return False
         result = self.scan_item_grid(self.restaurant_grid)
         plan_to_click = []
         for item in result:
