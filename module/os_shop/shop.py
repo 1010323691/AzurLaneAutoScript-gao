@@ -12,6 +12,11 @@ from module.shop.clerk import OCR_SHOP_AMOUNT
 
 
 class OSShop(PortShop, AkashiShop):
+    # Give up an item if buy confirm is clicked this many times but nothing is received.
+    # 2026.12.03 [JP] OrdnanceTestingReportT3 with enough purple coins,
+    # clicking exchange closes the popup without buying, Alas clicked until GameTooManyClickError.
+    SHOP_BUY_CONFIRM_RETRY = 3
+
     def os_shop_buy_execute(self, button, skip_first_screenshot=True) -> bool:
         """
         Args:
@@ -29,6 +34,7 @@ class OSShop(PortShop, AkashiShop):
             SHOP_CLICK_SAFE_AREA
         ])
         set_amount_retry = 0
+        confirm_count = 0
 
         while True:
             if skip_first_screenshot:
@@ -43,10 +49,12 @@ class OSShop(PortShop, AkashiShop):
 
             if self.appear_then_click(SHOP_BUY_CONFIRM, offset=(20, 20), interval=3):
                 self.interval_reset(SHOP_BUY_CONFIRM)
+                confirm_count += 1
                 continue
 
             if self.appear_then_click(OS_SHOP_BUY_CONFIRM, offset=(20, 20), interval=3):
                 self.interval_reset(OS_SHOP_BUY_CONFIRM)
+                confirm_count += 1
                 continue
 
             if not amount_finish and self.appear(SHOP_BUY_CONFIRM_AMOUNT, offset=(20, 20)):
@@ -66,6 +74,10 @@ class OSShop(PortShop, AkashiShop):
                 continue
 
             if not success and self.appear(PORT_SUPPLY_CHECK, offset=(20, 20), interval=5):
+                if confirm_count >= self.SHOP_BUY_CONFIRM_RETRY:
+                    logger.warning(f'Item {button.name} not received after '
+                                   f'{confirm_count} buy confirms, give up')
+                    break
                 amount_finish = False
                 self.device.click(button)
                 continue
