@@ -206,6 +206,10 @@ class UI(InfoHandler):
             if self.appear_then_click(GOTO_MAIN_WHITE, offset=(30, 30), interval=2):
                 timeout.reset()
                 continue
+            # Capsule rerun page has a white HOME button that GOTO_MAIN doesn't match
+            if self.appear_then_click(CAPSULE_RERUN_CHECK, offset=(30, 30), interval=2):
+                timeout.reset()
+                continue
             if self.appear_then_click(RPG_HOME, offset=(30, 30), interval=2):
                 timeout.reset()
                 continue

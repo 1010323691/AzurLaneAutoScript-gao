@@ -102,6 +102,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
      - `CampaignRun.handle_commission_notice()` 在截止时间前忽略委托完成提示（`commission_blocked_until`）。委托领奖正常走完、标记仍有效时清掉标记。国服的 `OIL_MAXED` 弹窗（买食物消耗石油）是上游逻辑，没动。没出现信息条的连点仍按上游报错。还没在真机上跑过。
   22. **大世界自动确保（自動確保モード）的「谜之商人」选项被挤出可见区域**：日服弹窗里「同じエリアに進入」折成两行，「謎の商人出現時」一行被挤到列表下边缘外，上游原来的 `strategic_search_set_option()` 按固定坐标找商人勾选框，空等到 `GameStuckError`（2026-11-16 `OpsiHazard1Leveling` 连卡 3 次）。
      - fork 曾自己修过（#35，`_strategic_search_set_merchant()`，滚动找勾）。2026-12-03 同步上游时改用上游的修复（e118928e8、767dbd77e）：日服先把滚动条拉到 0.12，再以 `STRATEGIC_SEARCH_MERCHANT_CHECK` 为锚点 `load_offset` 定位四个选项。两边用了同名素材、图不同，无法并存，fork 的代码和测试已删除。上游方案还没在本账号真机上跑过；再卡死时日志会停在 `Strategic search set option`。
+  23. **登录后跳进「軽量化復刻」页面卡死**：日服 2026-12-03 起（复刻期间 12/3～12/10），重启游戏登录时点掉公告（`LOGIN_ANNOUNCE_2`）后，游戏直接打开「軽量化復刻 / CAPSULE RERUN」页面。它右上角的主页按钮是白底，`GOTO_MAIN`、`GOTO_MAIN_WHITE` 都认不出，`_handle_app_login` 空等 3 分钟报 `GameStuckError`，再重启又落到同一页面，形成循环。
+     - 现在新增素材 `CAPSULE_RERUN_CHECK`（`assets/{cn,jp}/ui/`，识别区是右下角「CAPSULE RERUN」字样，点击区 `.BUTTON.png` 是右上角主页按钮；cn 目录放的也是日服图）。`_handle_app_login` 和 `ui_get_current_page` 的未知页面分支看到它就点主页。
+     - 离线测试用真实截图（`tests/ui/test_capsule_rerun.py`），145 张历史错误截图里只认出这一张；点主页之后的跳转还没在真机上确认过。
 - **用户环境**：Windows 平台，日服（`com.YoStarJP.AzurLane`），雷电模拟器 `emulator-5554`，低等级账号。
 
 ---
@@ -143,7 +146,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ./toolkit/python.exe -m dev_tools.button_extract
 
 # 单元测试：toolkit 里没有装 pytest；unittest 风格的测试可以直接跑
-./toolkit/python.exe -m unittest tests.alas.test_stuck_handle tests.alas.test_updater tests.campaign.test_fleet_auto_swap tests.commission.test_commission_unmet tests.commission.test_commission_blocked tests.combat.test_combat_defeat tests.campaign.test_low_emotion tests.campaign.test_fleet_boss_follow_gui tests.campaign.test_fleet_focus_by_switch tests.campaign.test_submarine_move_give_up tests.campaign.test_sortie_status tests.campaign.test_emotion_sync tests.campaign.test_fleet_rotate tests.campaign.test_fleet_preset tests.campaign.test_walk_unreachable tests.campaign.test_enhance_between_sorties tests.campaign.test_os_fleet_resume tests.os.test_zone_main tests.ocr.test_numpy_ocr tests.device.test_screenshot_benchmark tests.map_detection.test_lines
+./toolkit/python.exe -m unittest tests.alas.test_stuck_handle tests.alas.test_updater tests.campaign.test_fleet_auto_swap tests.commission.test_commission_unmet tests.commission.test_commission_blocked tests.combat.test_combat_defeat tests.campaign.test_low_emotion tests.campaign.test_fleet_boss_follow_gui tests.campaign.test_fleet_focus_by_switch tests.campaign.test_submarine_move_give_up tests.campaign.test_sortie_status tests.campaign.test_emotion_sync tests.campaign.test_fleet_rotate tests.campaign.test_fleet_preset tests.campaign.test_walk_unreachable tests.campaign.test_enhance_between_sorties tests.campaign.test_os_fleet_resume tests.os.test_zone_main tests.ui.test_capsule_rerun tests.ocr.test_numpy_ocr tests.device.test_screenshot_benchmark tests.map_detection.test_lines
 ./toolkit/python.exe -m unittest tests.campaign.test_fleet_auto_swap.TestEmotionAutoSwap.test_swap_back
 
 # tests/island、tests/meowfficer 等目录的测试依赖 pytest，要先在 toolkit 里安装（会修改运行环境，先征得用户同意）

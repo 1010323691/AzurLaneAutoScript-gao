@@ -73,6 +73,9 @@ class LoginHandler(UI):
             if self.appear(EVENT_LIST_CHECK, offset=(30, 30), interval=5):
                 self.device.click(BACK_ARROW)
                 continue
+            # 2026.12.03 [JP] Login may jump to capsule rerun page after closing announcement
+            if self.appear_then_click(CAPSULE_RERUN_CHECK, offset=(30, 30), interval=5):
+                continue
             # Updates and maintenance
             if self.appear_then_click(MAINTENANCE_ANNOUNCE, offset=(30, 30), interval=5):
                 continue
