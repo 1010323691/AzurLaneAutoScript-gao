@@ -127,7 +127,7 @@ class EmotionSync(UI):
 
             if self.appear_then_click(DORM_TRAINING_ENTER, offset=(20, 20), interval=3):
                 continue
-            if self.ui_additional(get_ship=False):
+            if self.ui_additional():
                 continue
 
     def _training_close(self, skip_first_screenshot=True):

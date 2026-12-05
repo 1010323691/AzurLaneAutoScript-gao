@@ -34,10 +34,9 @@ class TestFleetBossFollowGui(unittest.TestCase):
         if override:
             config.override(**override)
         run = CampaignRun.__new__(CampaignRun)
-        run.folder = folder
-        run.module = importlib.import_module('.' + name, f'campaign.{folder}')
-        config = copy.deepcopy(config).merge(run.module.Config())
-        run.fleet_boss_follow_gui(config)
+        module = importlib.import_module('.' + name, f'campaign.{folder}')
+        config = copy.deepcopy(config).merge(module.Config())
+        run.fleet_boss_follow_gui(config, folder=folder, map_config=module.Config)
         return config
 
     def test_map_file_fleet_boss_1_follows_gui(self):
