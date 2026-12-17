@@ -548,7 +548,13 @@ class Emotion:
         battle = self.expected_reduce(method, battle, relax_boss=relax_boss)
         logger.info(f'Expect emotion reduce: {battle} ({method})')
 
-        return max([f.get_recovered(b) for f, b in zip(fleets, battle)])
+        # Only a designated standby fleet can be ignored. A relaxed boss with
+        # zero predicted cost still needs to meet its control limit.
+        if method == 'fleet1_all_fleet2_standby':
+            return fleets[0].get_recovered(battle[0])
+        if method == 'fleet1_standby_fleet2_all':
+            return fleets[1].get_recovered(battle[1])
+        return max(f.get_recovered(b) for f, b in zip(fleets, battle))
 
     def wait(self, fleet_index):
         """

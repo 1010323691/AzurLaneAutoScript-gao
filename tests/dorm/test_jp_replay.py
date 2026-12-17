@@ -1,0 +1,59 @@
+"""Optional replay of local, private JP captures. Never sends device input."""
+from pathlib import Path
+
+import cv2
+import pytest
+
+from module.dorm.portraits import match_floor, match_picker, sortie_portraits
+
+CAPTURES = Path('log/dorm1217')
+pytestmark = pytest.mark.skipif(not (CAPTURES / 'd3.png').exists(), reason='Private JP replay unavailable')
+
+
+def read(frame):
+    image = cv2.imread(str(CAPTURES / f'{frame}.png'))
+    assert image is not None, frame
+    return image
+
+
+@pytest.fixture(scope='module')
+def refs():
+    return sortie_portraits(read('d3'), 2)
+
+
+@pytest.mark.parametrize('frame,count', [
+    ('beforeRest', 1), ('r1', 2), ('r2', 3), ('r3', 3), ('r3final', 4),
+    ('r4', 5), ('r5final', 6), ('repeat1', 6), ('repeat2', 6),
+])
+def test_floor_progress(refs, frame, count):
+    hits = match_floor(read(frame), refs)
+    assert [hits[k][0] for k in sorted(hits)] == [0, 3, 5, 2, 1, 4][:count]
+
+
+@pytest.mark.parametrize('frame,index,x,y', [
+    ('r1c', 3, 987, 573), ('r2c', 5, 977, 277), ('r3fix', 2, 817, 382),
+    ('r4c', 1, 663, 388), ('r5finalc', 4, 489, 442),
+])
+def test_picker_position(refs, frame, index, x, y):
+    hit = match_picker(read(frame), refs[index])
+    assert hit and abs(hit.x - x) < 15 and abs(hit.y - y) < 15
+
+
+def test_missing_on_first_page(refs):
+    assert match_picker(read('r5c'), refs[4]) is None
+
+
+@pytest.mark.parametrize('round_no,index', [(1, 5), (2, 3), (3, 4)])
+def test_same_number_frigate(round_no, index):
+    from module.dorm.auto import score, surface_roster
+    if not (CAPTURES / 'f3.png').exists():
+        pytest.skip('Private 12-4 replay unavailable')
+    formation = read(f'f{round_no}')[:, :, ::-1].copy()
+    targets, portraits = surface_roster(formation, 'fleet1_all_fleet2_standby', (1, 2), False)
+    assert len(targets) == len(portraits) == 6
+    picker = read(f'p{round_no}s')[:, :, ::-1].copy()
+    hit = match_picker(picker, portraits[f'1-{index + 1}'], strict=True)
+    assert hit and not (250 < hit.x < 400 and hit.y > 350)
+    chosen = read(f't{round_no}')[:, :, ::-1].copy()
+    assert score(chosen, 'selected', (hit.x - 70, hit.y - 55, hit.x + 70, hit.y + 80)) > .76
+    assert score(chosen, 'selected', (250, 390, 400, 544)) < .7

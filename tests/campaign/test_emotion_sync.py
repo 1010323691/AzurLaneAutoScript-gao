@@ -318,6 +318,16 @@ class TestEmotionSyncRetry(unittest.TestCase):
             self.assertTrue(run.emotion_sync_retry(ScriptEnd('Emotion control')))
             self.assertEqual(sync.call_count, 1)
 
+    @patch.object(EmotionSync, '__init__', lambda self, config, device: None)
+    @patch('module.campaign.run.status_read', return_value={})
+    def test_event2_single_fleet_sync_before_sortie(self, _read):
+        run = self.run_of('Event2')
+        run.config.Fleet_FleetOrder = 'fleet1_all_fleet2_standby'
+        with patch.object(EmotionSync, 'emotion_sync', return_value=True) as sync:
+            self.assertTrue(run.emotion_sync_start())
+            self.assertFalse(run.emotion_sync_retry(ScriptEnd('Emotion control')))
+            sync.assert_called_once_with(run.campaign.emotion)
+
     def test_not_synced(self):
         with patch.object(EmotionSync, 'emotion_sync') as sync:
             self.assertFalse(self.run_of().emotion_sync_retry(ScriptEnd('Reach condition')))

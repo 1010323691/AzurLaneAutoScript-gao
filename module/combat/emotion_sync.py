@@ -232,7 +232,7 @@ class EmotionSync(UI):
         return emotion_apply(emotion, result)
 
 
-def emotion_apply(emotion, result):
+def emotion_apply(emotion, result, placed=False):
     """
     Save real emotion to the fleet slots using it, and other tasks using the same game fleets.
 
@@ -245,7 +245,7 @@ def emotion_apply(emotion, result):
     """
     config = emotion.config
     # Fleet order in user config, not the one swapped in this task
-    order = config.cross_get(f'{config.task.command}.Fleet.FleetOrder', default='')
+    order = config.Fleet_FleetOrder if placed else config.cross_get(f'{config.task.command}.Fleet.FleetOrder', default='')
     rotate = order == FLEET_ORDER_ROTATE and emotion.is_rotate
     # Fleets switch roles in these modes, boss fleet is not always the one in training
     switching = rotate or order.endswith(AUTO_SWAP_SUFFIX)
@@ -261,7 +261,7 @@ def emotion_apply(emotion, result):
         if roles is not None and 'all' in roles:
             # One fleet fights all battles, no mob or boss role, use the dorm floor in its recover setting
             fleet = emotion.fleets[roles.index('all')]
-            tab = RECOVER_TO_TAB.get(fleet.recover)
+            tab = 'rest' if placed else RECOVER_TO_TAB.get(fleet.recover)
             if tab is None:
                 logger.warning(f'Emotion sync of fleet order {order} requires fleet {fleet.key} '
                                f'recover setting in dormitory, but it is {fleet.recover}')
@@ -276,7 +276,7 @@ def emotion_apply(emotion, result):
             # Dorm is arranged for another task rotating mob fleet, training is its fleet 3, not the boss fleet
             tasks = rotate_tasks(config.data, [fleet.number for fleet in emotion.fleets],
                                  exclude_task=config.task.command)
-            if tasks:
+            if tasks and not placed:
                 logger.warning(f'Dorm holds mob fleets of {tasks} rotating mob fleet 1 and 3, '
                                f'skip emotion sync of {config.task.command}')
                 return False

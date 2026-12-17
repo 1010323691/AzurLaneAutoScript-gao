@@ -56,6 +56,14 @@ def check(config, battle=4):
 
 
 class TestEmotionAutoSwap(unittest.TestCase):
+    def test_single_fleet_checks_only_the_active_fleet(self):
+        for order, active in [('fleet1_all_fleet2_standby', 0), ('fleet1_standby_fleet2_all', 1)]:
+            for value, expected in [(119, 'enter'), (50, 'delay')]:
+                values = [0, 0]
+                values[active] = value
+                config = FakeConfig(*values, auto_swap=False, order=order)
+                self.assertEqual(check(config, battle=7), expected)
+
     def test_both_healthy_keeps_order(self):
         c = FakeConfig(119, 119)
         self.assertEqual(check(c), 'enter')

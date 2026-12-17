@@ -12,6 +12,7 @@ from module.ui.assets import BACK_ARROW, DAILY_CHECK
 
 
 class MapOperation(MysteryHandler, FleetPreparation, Retirement, FastForwardHandler):
+    dorm_probe = False
     map_cat_attack_timer = Timer(2)
     map_clear_percentage_prev = -1
     map_clear_percentage_timer = Timer(0.3, count=1)
@@ -170,7 +171,8 @@ class MapOperation(MysteryHandler, FleetPreparation, Retirement, FastForwardHand
                         self.enter_map_cancel()
                         self.handle_map_stop()
                         raise ScriptEnd(f'Reach condition: {self.config.StopCondition_MapAchievement}')
-                    self.handle_clear_all_emotion()
+                    if not self.dorm_probe:
+                        self.handle_clear_all_emotion()
                     self.device.click(prep_button)
                     map_click += 1
                     map_timer.reset()
@@ -186,6 +188,10 @@ class MapOperation(MysteryHandler, FleetPreparation, Retirement, FastForwardHand
                     if mode == 'normal' or mode == 'hard':
                         self.handle_2x_book_setting(mode='prep')
                         self.fleet_preparation()
+                        if self.dorm_probe:
+                            from module.dorm.auto import capture_and_place
+                            capture_and_place(self)
+                            return 'dorm_checked'
                         self.handle_auto_submarine_call_disable()
                         self.handle_auto_search_setting()
                         self.map_fleet_checked = True
@@ -194,6 +200,8 @@ class MapOperation(MysteryHandler, FleetPreparation, Retirement, FastForwardHand
                         if not self.appear(FLEET_PREPARATION, offset=(20, 50)):
                             logger.warning('FLEET_PREPARATION button disappeared after fleet_preparation()')
                             continue
+                    if self.dorm_probe:
+                        raise ValueError('Unsupported preparation mode')
                     self.device.click(FLEET_PREPARATION)
                     fleet_click += 1
                     fleet_timer.reset()
@@ -201,7 +209,7 @@ class MapOperation(MysteryHandler, FleetPreparation, Retirement, FastForwardHand
                     continue
 
                 # Auto search continue
-                if self.handle_auto_search_continue():
+                if not self.dorm_probe and self.handle_auto_search_continue():
                     campaign_timer.reset()
                     continue
 

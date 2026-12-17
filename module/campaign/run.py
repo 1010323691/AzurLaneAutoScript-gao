@@ -422,14 +422,14 @@ class CampaignRun(CampaignEvent):
         Returns:
             bool: If real emotion can be synced from dorm in this task, and not synced yet.
         """
-        if self.emotion_synced:
+        if self.emotion_synced or not getattr(self.config, 'config_name', None):
             return False
         # Dorm assets are from JP only
         if server.server != 'jp':
             return False
-        # Dorm training is the mob fleet and boss fleet of Main and Event.
+        # Event2 also uses the dorm, including single-fleet orders mapped by recovery floor.
         # Not Main2, Main3, EventA, GemsFarming, etc., they may use other fleets.
-        if self.config.task.command not in ['Main', 'Event']:
+        if self.config.task.command not in ['Main', 'Event', 'Event2']:
             return False
         if not self.campaign.emotion.is_calculate:
             return False
@@ -449,7 +449,7 @@ class CampaignRun(CampaignEvent):
         """
         if not self.emotion_sync_available():
             return False
-        # Main and Event use the same fleets, don't sync again when they run one after another
+        # Reuse a recent reading only when it covers the requested game fleets.
         if getattr(self.config, 'FLEET_ORDER_ROTATE', False):
             # Mob fleets in dorm, boss fleet is not
             numbers = [self.config.FLEET_ROTATE_BASE, self.config.Fleet_Fleet3]
@@ -568,7 +568,14 @@ class CampaignRun(CampaignEvent):
         self.emotion_synced = False
         self.run_count = 0
         self.run_limit = self.config.StopCondition_RunCount
-        self.emotion_sync_start()
+        from module.dorm.auto import before_sortie, enabled
+        placement_pending = enabled(self.campaign.config)
+        if placement_pending:
+            self.emotion_synced = True
+            self.device.screenshot()
+            self.campaign.ensure_auto_search_exit()
+        else:
+            self.emotion_sync_start()
         while 1:
             # End
             if total and self.run_count >= total:
@@ -627,6 +634,10 @@ class CampaignRun(CampaignEvent):
             self.device.stuck_record_clear()
             self.device.click_record_clear()
             try:
+                if placement_pending:
+                    placement_pending = False
+                    if before_sortie(self.campaign):
+                        continue
                 self.campaign.run()
             except ScriptEnd as e:
                 logger.hr('Script end')
