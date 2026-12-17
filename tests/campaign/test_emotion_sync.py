@@ -116,6 +116,15 @@ class TestEmotionApply(ConfigTestBase):
         self.assertEqual(self.emotion_of('Main')['Fleet1Value'], 33)
         self.assertEqual(self.emotion_of('Main')['Fleet2Value'], 44)
 
+    def test_verified_training_oath(self):
+        config = self.config('Main')
+        self.assertTrue(emotion_apply(Emotion(config), {'training': (90, 50), 'rest': (77, 50)}, placed=True))
+        values = self.emotion_of('Main')
+        self.assertEqual(values['Fleet2Recover'], 'dormitory_floor_1')
+        self.assertTrue(values['Fleet2Oath'])
+        self.assertEqual(values['Fleet1Recover'], 'dormitory_floor_2')
+        self.assertFalse(values['Fleet1Oath'])
+
     def test_all_order_not_in_dorm(self):
         # Fleet fighting all battles is not in dorm, no tab to read
         self.config('Main').cross_set('Main.Fleet.FleetOrder', 'fleet1_all_fleet2_standby')
@@ -317,6 +326,16 @@ class TestEmotionSyncRetry(unittest.TestCase):
             # Synced when emotion is not enough
             self.assertTrue(run.emotion_sync_retry(ScriptEnd('Emotion control')))
             self.assertEqual(sync.call_count, 1)
+
+    @patch.object(EmotionSync, '__init__', lambda self, config, device: None)
+    @patch('module.campaign.run.status_read', return_value={})
+    def test_event2_single_fleet_sync_before_sortie(self, _read):
+        run = self.run_of('Event2')
+        run.config.Fleet_FleetOrder = 'fleet1_all_fleet2_standby'
+        with patch.object(EmotionSync, 'emotion_sync', return_value=True) as sync:
+            self.assertTrue(run.emotion_sync_start())
+            self.assertFalse(run.emotion_sync_retry(ScriptEnd('Emotion control')))
+            sync.assert_called_once_with(run.campaign.emotion)
 
     def test_not_synced(self):
         with patch.object(EmotionSync, 'emotion_sync') as sync:

@@ -43,6 +43,9 @@ class CampaignHard(CampaignRun):
         # Run
         remain = OCR_HARD_REMAIN.ocr(self.device.image)
         logger.attr('Remain', remain)
+        from module.dorm.auto import before_sortie, enabled
+        if remain and enabled(self.campaign.config) and before_sortie(self.campaign):
+            self.campaign.ensure_campaign_ui(name=self.config.Hard_HardStage, mode='hard')
         for n in range(remain):
             self.campaign.run()
 
