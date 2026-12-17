@@ -72,3 +72,22 @@ def test_sp_partial_fleet():
             partial[y:y+80, x-40:x+40] = empty[y:y+80, x-40:x+40]
             targets, _ = surface_roster(partial, 'fleet1_mob_fleet2_boss', (1, 2), True)
             assert len(targets) == 11
+
+
+def test_cross_stage_membership():
+    from module.combat.ship_mood import descriptor, match_members
+    from module.dorm.auto import surface_roster
+    sp = CAPTURES.parent / 'event_20261216/spteams.png'
+    if not sp.exists() or not (CAPTURES / 'f1.png').exists():
+        pytest.skip('Private formation replay unavailable')
+
+    def members(img, order, dedicated=True):
+        _, faces = surface_roster(img[:, :, ::-1].copy(), order, (1, 2), dedicated)
+        return {k: descriptor(im) for k, im in faces.items()}
+
+    order = 'fleet1_mob_fleet2_boss'
+    event = members(read('d3'), 'fleet1_standby_fleet2_all')
+    daily = members(cv2.imread(str(sp)), order)
+    main = members(read('f1'), order, False)
+    assert match_members(daily, event) == {f'1-{k}': f'2-{v}' for k, v in enumerate([2, 3, 1, 4, 5, 6], 1)}
+    assert match_members(main, event) == {'1-1': '2-1', '2-1': '2-2', '2-2': '2-3'}

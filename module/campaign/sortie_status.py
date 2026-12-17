@@ -69,6 +69,21 @@ EMOTION_RECORD_UNKNOWN = datetime(2020, 1, 1, 0, 0, 0)
 EMOTION_SYNC_KEY = '_EmotionSync'
 
 
+SHIP_MOOD = '_ShipMood'
+
+
+def ship_mode(name):
+    return bool(name) and os.path.isfile(os.path.join('config', f'{name}.dorm.ini'))
+
+
+def roster_settings(data):
+    """Invalidate a task snapshot after a stage, fleet or role change."""
+    return [data.get(group, {}).get(key) for group, key in (
+        ('Campaign', 'Event'), ('Campaign', 'Name'), ('Campaign', 'Mode'),
+        ('Fleet', 'Fleet1'), ('Fleet', 'Fleet2'), ('Fleet', 'FleetOrder'),
+        ('Hard', 'HardStage'), ('Hard', 'HardFleet'))]
+
+
 def emotion_speed(recover, oath):
     """
     Args:
@@ -457,7 +472,7 @@ def _fleet_order(order, status):
     return order, auto_swap
 
 
-def _fleet_rows(config_data, data, order, now, mob=None):
+def _fleet_rows(config_data, data, order, now, mob=None, by_ship=False):
     """
     Args:
         mob (int): Game fleet in sortie slot 1 of the running task, when rotating mob fleet.
@@ -507,7 +522,12 @@ def _fleet_rows(config_data, data, order, now, mob=None):
             row['max'] = DIC_RECOVER_MAX[recover]
             row['limit'] = DIC_LIMIT[emotion[f'Fleet{index}Control']]
             # Shared by tasks using the same game fleet
-            latest = latest_emotion(config_data, number)
+            if by_ship:
+                record = _to_datetime(emotion.get(f'Fleet{index}Record'))
+                value = emotion.get(f'Fleet{index}Value')
+                latest = (value, record) if record and isinstance(value, int) else None
+            else:
+                latest = latest_emotion(config_data, number)
             if latest is not None:
                 row['value'] = emotion_current(latest[0], latest[1], speed, row['max'], now=now)
         except (KeyError, TypeError, ValueError):
@@ -618,7 +638,7 @@ def stage_name(stage):
     return stage.upper()
 
 
-def build_rows(config_data, status, running_task=None, now=None):
+def build_rows(config_data, status, running_task=None, now=None, by_ship=False):
     """
     Args:
         config_data (dict): User config, AzurLaneConfig.data
@@ -635,6 +655,11 @@ def build_rows(config_data, status, running_task=None, now=None):
     for task, data in config_data.items():
         if not isinstance(data, dict):
             continue
+        if by_ship and task == running_task == 'Hard' and 'Hard' in data:
+            hard = data['Hard']
+            order = 'fleet1_all_fleet2_standby' if hard.get('HardFleet') == 1 else 'fleet1_standby_fleet2_all'
+            data = dict(data, Campaign={'Name': hard.get('HardStage')}, Emotion={},
+                        Fleet={'Fleet1': 1, 'Fleet2': 2, 'FleetOrder': order})
         if 'Campaign' not in data or 'Emotion' not in data or 'Fleet' not in data:
             continue
         if not data.get('Scheduler', {}).get('Enable', False):
@@ -644,8 +669,10 @@ def build_rows(config_data, status, running_task=None, now=None):
             task_status = {}
         is_running = task == running_task
         order, auto_swap = _fleet_order(data['Fleet'].get('FleetOrder'), task_status if is_running else {})
+        if by_ship and not auto_swap and not is_rotate(data['Fleet']):
+            order, _ = _fleet_order(data['Fleet'].get('FleetOrder'), {})
         mob = task_status.get('mob') if is_running else None
-        fleets = _fleet_rows(config_data, data, order, now, mob=mob)
+        fleets = _fleet_rows(config_data, data, order, now, mob=mob, by_ship=by_ship)
         # Not running, predict if mob fleet and boss fleet will be swapped in the next sortie,
         # using battles of the last sortie on the same stage
         if auto_swap and not is_running and data['Fleet'].get('Fleet2') and order in FLEET_ORDER_SWAP:
@@ -686,7 +713,45 @@ def build_rows(config_data, status, running_task=None, now=None):
     return rows
 
 
-def build_groups(config_data, status, running_task=None, now=None):
+def _ship_group(rows, config_data, status, now):
+    """Only the foreground task owns the displayed fleet slots and dorm placement."""
+    if not rows:
+        return []
+    snapshot = status.get(SHIP_MOOD, {})
+    if not isinstance(snapshot, dict) or not isinstance(snapshot.get('rosters'), dict):
+        snapshot = {}
+    last = snapshot.get('task_name')
+    focus = next((r for r in rows if r['running']), None)
+    if focus is None:
+        focus = next((r for r in rows if r['task'] == last), rows[0])
+    task = focus['task']
+    data = config_data[task]
+    verified = (task == last and snapshot.get('rosters', {}).get(task, {}).get('settings') == roster_settings(data))
+    measured = _to_datetime(snapshot.get('measured')) if verified else None
+    synced = _to_datetime(snapshot.get('synced')) if verified else None
+    for fleet in focus['fleets']:
+        if focus['rotate'] or focus['auto_swap']:
+            continue
+        fleet['value'] = None
+        fleet['placement'] = 'Standby' if fleet['role'] == 'standby' else 'Pending'
+        if measured and snapshot.get('dedicated'):
+            fleet['number'] = fleet['slot']
+        if not measured or fleet['role'] == 'standby':
+            continue
+        prefix = str(fleet['slot']) + '-'
+        ships = [entry for key, entry in snapshot['ships'].items() if key.startswith(prefix)]
+        if not ships:
+            continue
+        value, speed, tab = min((emotion_current(v, measured, s // 10, 150, now), s, tab)
+                                for v, s, tab in ships)
+        fleet.update(value=value, speed=speed, max=150, count=len(ships),
+                     placement='Rest' if tab == 'rest' else 'Training')
+    return [dict(tasks=[focus] + [r for r in rows if r is not focus], fleets=focus['fleets'],
+                 by_ship=True, synced=synced, reversed=False, dorm=None, conflict=[],
+                 rotate_invalid=focus['rotate_invalid'], dorm_mismatch=[])]
+
+
+def build_groups(config_data, status, running_task=None, now=None, by_ship=None):
     """
     Tasks using the same game fleets are shown together, such as Main and Event,
     because emotion belongs to the game fleet.
@@ -703,7 +768,11 @@ def build_groups(config_data, status, running_task=None, now=None):
             and `dorm`: 3 if fleet 1 and 3 should be in dorm (rotating mob fleet),
             2 if mob fleet and boss fleet should be, None if no hint.
     """
-    rows = build_rows(config_data, status, running_task=running_task, now=now)
+    if by_ship is None:
+        by_ship = SHIP_MOOD in status
+    rows = build_rows(config_data, status, running_task=running_task, now=now, by_ship=by_ship)
+    if by_ship:
+        return _ship_group(rows, config_data, status, now or datetime.now())
     sync = status.get(EMOTION_SYNC_KEY, {})
     if not isinstance(sync, dict):
         sync = {}

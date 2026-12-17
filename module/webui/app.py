@@ -45,7 +45,7 @@ from pywebio.session import download, go_app, info, local, register_thread, run_
 import module.webui.lang as lang
 from module.campaign.fleet_preset import (PRESET_TASKS, preset_capture, preset_current, preset_modified, preset_read,
                                           preset_write)
-from module.campaign.sortie_status import build_groups, emotion_follow_fleet, format_time, status_file, status_read
+from module.campaign.sortie_status import build_groups, emotion_follow_fleet, format_time, ship_mode, status_file, status_read
 from module.config.config import AzurLaneConfig, Function
 from module.config.deep import deep_get, deep_iter, deep_set
 from module.config.env import IS_ON_PHONE_CLOUD
@@ -441,7 +441,8 @@ class AlasGUI(Frame):
         config = self.alas_config.read_file(self.alas_name)
         modified = preset_modified(config, self.ALAS_ARGS, presets[name])
         # Emotion follows game fleets when fleet numbers change
-        modified.update(emotion_follow_fleet(config, modified))
+        if not ship_mode(self.alas_name):
+            modified.update(emotion_follow_fleet(config, modified))
         if modified:
             for key, value in modified.items():
                 deep_set(config, key, value)
@@ -789,7 +790,8 @@ class AlasGUI(Frame):
             before = deepcopy(config)
             for k, v in fleets.items():
                 deep_set(before, k, v)
-            for k, v in emotion_follow_fleet(before, modified).items():
+            copies = {} if ship_mode(self.alas_name) else emotion_follow_fleet(before, modified)
+            for k, v in copies.items():
                 modified[k] = v
                 deep_set(config, k, v)
                 pin["_".join(k.split("."))] = to_pin_value(v)
@@ -893,6 +895,7 @@ class AlasGUI(Frame):
                 self.alas_config.data,
                 status_read(self.alas_name),
                 running_task=getattr(self, "sortie_running", None),
+                by_ship=ship_mode(self.alas_name),
                 now=now,
             )
             content = "".join(self._sortie_group_html(group, now) for group in groups)
@@ -961,12 +964,19 @@ class AlasGUI(Frame):
         role_key = fleet["role"]
         role_text = t(f"Gui.Overview.Role{role_key.capitalize()}")
         role = f'<span class="sortie-pill sortie-role-{e(role_key)}">{e(role_text)}</span>'
+        placement = fleet.get("placement")
+        floor = ""
+        if placement in ("Training", "Rest"):
+            label = t(f"Gui.Overview.Ship{placement}", count=fleet["count"])
+            floor = f'<br><small>{e(label)}</small>'
         if fleet["fighting"]:
             role += f'<span class="sortie-mark sortie-mark-live">{e(t("Gui.Overview.Fighting"))}</span>'
         elif fleet.get("next"):
             role += f'<span class="sortie-mark">{e(t("Gui.Overview.NextMob"))}</span>'
         value = fleet["value"]
-        if not calculate or value is None:
+        if placement in ("Standby", "Pending"):
+            bar = f'<span class="sortie-novalue">{e(t("Gui.Overview.Ship" + placement))}</span>'
+        elif not calculate or value is None:
             bar = f'<span class="sortie-novalue">{e(t("Gui.Overview.NoEmotion"))}</span>'
         else:
             width = min(round(100 * value / fleet["max"]), 100)
@@ -991,15 +1001,19 @@ class AlasGUI(Frame):
         rest = " sortie-resting" if role_key == "rest" else ""
         return (
             f'<div class="sortie-fleet{fighting}{rest}">'
-            f'<span class="sortie-name">{e(name)}</span>'
+            f'<span class="sortie-name">{e(name)}{floor}</span>'
             f'<span class="sortie-role">{role}</span>{bar}</div>'
         )
 
     def _sortie_group_html(self, group, now) -> str:
         e = html.escape
         lines = [self._sortie_task_html(row, now) for row in group["tasks"]]
-        calculate = any(row["calculate"] for row in group["tasks"])
+        by_ship = group.get("by_ship")
+        calculate = group["tasks"][0]["calculate"] if by_ship else any(row["calculate"] for row in group["tasks"])
         fleets = "".join(self._sortie_fleet_html(fleet, calculate) for fleet in group["fleets"])
+        later = lines[1:] if by_ship else []
+        if by_ship:
+            lines = lines[:1]
         lines.append(f'<div class="sortie-fleets">{fleets}</div>')
         # Warnings first, they need actions
         warns = []
@@ -1025,8 +1039,10 @@ class AlasGUI(Frame):
         if group.get("dorm"):
             notes.append(t(f'Gui.Overview.DormHint{group["dorm"]}'))
         if group["synced"] is not None:
-            notes.append(t("Gui.Overview.Synced", time=format_time(group["synced"], now=now)))
+            key = "ShipSynced" if by_ship else "Synced"
+            notes.append(t("Gui.Overview." + key, time=format_time(group["synced"], now=now)))
         lines += [f'<div class="sortie-note">{e(text)}</div>' for text in notes]
+        lines.extend(later)
         running = " sortie-running" if any(row["running"] for row in group["tasks"]) else ""
         return f'<div class="sortie-row{running}">{"".join(lines)}</div>'
 
