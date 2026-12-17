@@ -6,6 +6,7 @@ import numpy as np
 
 from module.campaign.sortie_status import (SHIP_MOOD, emotion_current, roster_settings,
                                            status_read, status_update)
+from module.config.utils import filepath_config, read_file
 from module.logger import logger
 
 
@@ -95,6 +96,14 @@ class ShipMood:
     def publish(self):
         # Record each matched member even for partially overlapping fleets. Never
         # extrapolate an unobserved ship from the minimum of its former teammates.
+        if len(self.rosters) > 1:
+            latest = read_file(filepath_config(self.config.config_name))
+            for task, row in list(self.rosters.items()):
+                if task != self.task and roster_settings(latest.get(task, {})) != row['settings']:
+                    del self.rosters[task]
+                    self.links.pop(task, None)
+                    for slot in (1, 2):
+                        self.shared.pop((task, slot), None)
         for task in self.rosters:
             matches = self.links.get(task, {})
             self.rosters[task]['observed'] = {key: self.ships[src] for key, src in matches.items()}
@@ -102,8 +111,6 @@ class ShipMood:
                       order=self.config.Fleet_FleetOrder, dedicated=self.dedicated, rosters=self.rosters,
                       ships=self.ships, measured=str(self.at))
         for (task, slot), keys in self.shared.items():
-            if roster_settings(self.config.data[task]) != self.rosters[task]['settings']:
-                continue
             value, _, _ = self.minimum(keys)
             prefix = f'{task}.Emotion.Fleet{slot}'
             self.config.cross_set(keys=prefix + 'Value', value=value)

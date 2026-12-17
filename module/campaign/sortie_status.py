@@ -669,8 +669,13 @@ def build_rows(config_data, status, running_task=None, now=None, by_ship=False):
             task_status = {}
         is_running = task == running_task
         order, auto_swap = _fleet_order(data['Fleet'].get('FleetOrder'), task_status if is_running else {})
-        if by_ship and not auto_swap and not is_rotate(data['Fleet']):
-            order, _ = _fleet_order(data['Fleet'].get('FleetOrder'), {})
+        if by_ship and task_status.get('state') not in ('map', 'battle', 'emotion_wait'):
+            order, auto_swap = _fleet_order(data['Fleet'].get('FleetOrder'), {})
+        elif by_ship and is_running and status.get(SHIP_MOOD, {}).get('task_name') == task:
+            saved = status[SHIP_MOOD].get('rosters', {}).get(task, {}).get('settings')
+            if saved and saved[3]:
+                data = dict(data, Fleet=dict(data['Fleet'], Fleet1=saved[3], Fleet2=saved[4], FleetOrder=saved[5]))
+                order, auto_swap = _fleet_order(saved[5], task_status)
         mob = task_status.get('mob') if is_running else None
         fleets = _fleet_rows(config_data, data, order, now, mob=mob, by_ship=by_ship)
         # Not running, predict if mob fleet and boss fleet will be swapped in the next sortie,
@@ -726,7 +731,9 @@ def _ship_group(rows, config_data, status, now):
         focus = next((r for r in rows if r['task'] == last), rows[0])
     task = focus['task']
     data = config_data[task]
-    verified = (task == last and snapshot.get('rosters', {}).get(task, {}).get('settings') == roster_settings(data))
+    active = focus['running'] and focus['state'] in ('battle', 'emotion_wait')
+    settings = snapshot.get('rosters', {}).get(task, {}).get('settings')
+    verified = task == last and (active or settings == roster_settings(data))
     measured = _to_datetime(snapshot.get('measured')) if verified else None
     synced = _to_datetime(snapshot.get('synced')) if verified else None
     for fleet in focus['fleets']:

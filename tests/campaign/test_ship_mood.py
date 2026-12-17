@@ -126,3 +126,28 @@ def test_waiting_after_switch_does_not_inherit_other_floor(account):
     assert status.build_groups(data, snapshot, 'Event2')[0]['synced'] is None
     assert data['Event2']['Emotion']['Fleet2Value'] == 72
     assert data['Event2']['Emotion']['Fleet2Recover'] == 'dormitory_floor_2'
+
+
+def test_live_change_invalidates_shared_target_before_next_battle(account):
+    observe(account('EventSp'), {1: [(1, 84)], 2: [(3, 120)]})
+    e = observe(account('Event2'), {2: [(1, 65)]})
+    assert account('EventSp').Emotion_Fleet1Value == 65
+    account('EventSp').cross_set('EventSp.Fleet.Fleet1', 3)
+    e.reduce(2)
+    assert account('EventSp').Emotion_Fleet1Value == 65
+    assert 'EventSp' not in status.status_read(NAME)[status.SHIP_MOOD]['rosters']
+
+
+def test_role_change_only_applies_next_sortie(account):
+    e = observe(account('Event2'), {2: [(1, 65)]})
+    status.status_update(e.config, reset=True, state='map', order=ALL, battle=0)
+    e.reduce(2)
+    account('Event2').cross_set('Event2.Fleet.FleetOrder', 'fleet1_all_fleet2_standby')
+    data = account('Event2').data
+    snapshot = status.status_read(NAME)
+    g, = status.build_groups(data, snapshot, 'Event2')
+    assert g['fleets'][1]['role'] == 'all' and g['fleets'][1]['fighting']
+    assert g['fleets'][1]['placement'] == 'Rest'
+    snapshot['Event2']['state'] = 'end'
+    g, = status.build_groups(data, snapshot, 'Event2')
+    assert g['fleets'][1]['role'] == 'standby' and g['synced'] is None
