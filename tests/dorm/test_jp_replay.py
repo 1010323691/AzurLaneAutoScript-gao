@@ -57,3 +57,18 @@ def test_same_number_frigate(round_no, index):
     chosen = read(f't{round_no}')[:, :, ::-1].copy()
     assert score(chosen, 'selected', (hit.x - 70, hit.y - 55, hit.x + 70, hit.y + 80)) > .76
     assert score(chosen, 'selected', (250, 390, 400, 544)) < .7
+
+
+def test_sp_partial_fleet():
+    from module.dorm.auto import surface_roster
+    root = CAPTURES.parent / 'event_20261216'
+    if not (root / 'spteam.png').exists():
+        pytest.skip('Private SP replay unavailable')
+    image = cv2.imread(str(root / 'spteams.png'))[:, :, ::-1].copy()
+    empty = cv2.imread(str(root / 'spteam.png'))[:, :, ::-1]
+    for y in (179, 293):
+        for x in (432, 535, 637, 748, 851, 953):
+            partial = image.copy()
+            partial[y:y+80, x-40:x+40] = empty[y:y+80, x-40:x+40]
+            targets, _ = surface_roster(partial, 'fleet1_mob_fleet2_boss', (1, 2), True)
+            assert len(targets) == 11

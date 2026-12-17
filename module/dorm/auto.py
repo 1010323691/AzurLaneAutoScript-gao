@@ -40,7 +40,8 @@ def surface_roster(image, order, numbers, dedicated):
         if role == 'standby' or (role == 'boss' and not numbers[i]):
             continue
         for j, face in enumerate(sortie_portraits(image, i + 1)):
-            if face.std() < 17:
+            # Dedicated fleet vacancies have a central plus, sometimes a hull tag too.
+            if score(face, 'vacant', (9, 7, 71, 67)) > .86 or face.std() < 17:
                 continue
             check(face.std() > 27, 'Unclear ship thumbnail')
             key = f'{i + 1}-{j + 1}'

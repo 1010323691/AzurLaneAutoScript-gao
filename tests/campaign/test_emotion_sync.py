@@ -116,6 +116,15 @@ class TestEmotionApply(ConfigTestBase):
         self.assertEqual(self.emotion_of('Main')['Fleet1Value'], 33)
         self.assertEqual(self.emotion_of('Main')['Fleet2Value'], 44)
 
+    def test_verified_training_oath(self):
+        config = self.config('Main')
+        self.assertTrue(emotion_apply(Emotion(config), {'training': (90, 50), 'rest': (77, 50)}, placed=True))
+        values = self.emotion_of('Main')
+        self.assertEqual(values['Fleet2Recover'], 'dormitory_floor_1')
+        self.assertTrue(values['Fleet2Oath'])
+        self.assertEqual(values['Fleet1Recover'], 'dormitory_floor_2')
+        self.assertFalse(values['Fleet1Oath'])
+
     def test_all_order_not_in_dorm(self):
         # Fleet fighting all battles is not in dorm, no tab to read
         self.config('Main').cross_set('Main.Fleet.FleetOrder', 'fleet1_all_fleet2_standby')

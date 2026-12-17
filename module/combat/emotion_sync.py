@@ -298,6 +298,8 @@ def emotion_apply(emotion, result, placed=False):
         synced[str(fleet.number)] = {'value': condition, 'speed': speed, 'tab': tab}
         if speed in SPEED_TO_RECOVER:
             recover, oath = SPEED_TO_RECOVER[speed]
+            if placed and tab == 'training' and speed == 50:
+                recover, oath = 'dormitory_floor_1', True
             settings[f'Fleet{fleet.key}Recover'] = recover
             settings[f'Fleet{fleet.key}Oath'] = oath
         else:

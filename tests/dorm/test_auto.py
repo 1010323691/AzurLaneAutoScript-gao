@@ -55,3 +55,10 @@ def test_failed_probe_cannot_start_sortie():
     c.config.task_delay.assert_called_once_with(minute=10)
     assert c.dorm_probe is False
     c.run.assert_not_called()
+
+
+def test_tagged_vacancy_on_dedicated_row():
+    frame = dialog()
+    frame[195:237, 515:556] = template('vacant')
+    targets, refs = surface_roster(frame, 'fleet1_mob_fleet2_boss', (1, 2), True)
+    assert set(targets) == set(refs) == {'1-1', '2-1'}
