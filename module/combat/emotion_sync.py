@@ -309,7 +309,7 @@ def emotion_apply(emotion, result, placed=False):
         return False
 
     # Only meaningful when mob fleet and boss fleet are fixed
-    reversed_ = not switching and dorm_floor_reversed(result)
+    reversed_ = not placed and not switching and dorm_floor_reversed(result)
     if reversed_:
         logger.warning(f'Boss fleet in training ({result["training"][0]}) is lower than '
                        f'mob fleet in rest ({result["rest"][0]}), dorm floors may be reversed. '
@@ -319,7 +319,8 @@ def emotion_apply(emotion, result, placed=False):
         for key, value in settings.items():
             setattr(config, f'Emotion_{key}', value)
         emotion.record()
-        emotion.record_shared(**settings)
+        if not placed:
+            emotion.record_shared(**settings)
     status_update(config, reset=True, key=EMOTION_SYNC_KEY, time=datetime.now().replace(microsecond=0),
                   fleets=synced, reversed=reversed_)
     return True

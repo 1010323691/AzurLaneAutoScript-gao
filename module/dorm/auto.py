@@ -5,7 +5,7 @@ from pathlib import Path
 import cv2
 
 from module.base.button import Button
-from module.campaign.sortie_status import FLEET_ORDER_ROLE
+from module.campaign.sortie_status import FLEET_ORDER_ROLE, SHIP_MOOD, ship_mode, status_update
 from module.combat.emotion_sync import EmotionSync, DORM_TAB_REST, DORM_TAB_TRAINING, page_dorm, ocr_ships
 from module.dorm.assets import DORM_TRAINING_CLOSE
 from module.dorm.placement import Ship, floor_targets, next_move
@@ -159,6 +159,7 @@ class DormPlacement(EmotionSync):
                 ships += [Ship(k, 0) for k in targets if not any(k in r for r in floors.values())]
                 move = next_move(ships, targets, 6, 6)
                 if not move:
+                    self.readings = {k: floors[f][k][1] for k, f in targets.items()}
                     return {f: min(r[k][1] for k, dest in targets.items() if dest == f)
                             for f, r in floors.items() if f in targets.values()}
                 logger.info(f'Dorm placement {move}')
@@ -183,7 +184,7 @@ def enabled(config):
             and config.task.command in commands
             and not getattr(config, 'FLEET_ORDER_ROTATE', False)
             and not getattr(config, 'FLEET_ORDER_AUTO_SWAP', False)
-            and (Path('config') / f'{config.config_name}.dorm.ini').is_file())
+            and ship_mode(config.config_name))
 
 
 def before_sortie(campaign):
@@ -193,6 +194,8 @@ def before_sortie(campaign):
     if campaign.is_in_map():
         return False
     campaign.ensure_auto_search_exit()
+    if isinstance(getattr(config, 'config_name', None), str):
+        status_update(config, key=SHIP_MOOD, task_name=config.task.command, synced=None, measured=None)
     campaign.dorm_probe = True
     try:
         campaign.ENTRANCE.area = campaign.ENTRANCE.button
@@ -220,7 +223,15 @@ def capture_and_place(campaign):
                                        campaign.map_is_hard_mode or config.task.command == 'Hard')
     finally:
         campaign.enter_map_cancel()
-    result = DormPlacement(config, campaign.device).arrange(targets, refs)
+    from module.combat.ship_mood import ShipMood
+    placement = DormPlacement(config, campaign.device)
+    result = placement.arrange(targets, refs)
+    mood = ShipMood(config, refs, placement.readings, targets,
+                    dedicated=campaign.map_is_hard_mode or config.task.command == 'Hard')
+    campaign.emotion.ship_mood = mood
     logger.info(f'Dorm placement verified: {len(targets)} ships, {result}')
     if campaign.emotion.is_calculate:
         check(emotion_apply(campaign.emotion, result, placed=True), 'Unable to sync verified mood')
+    else:
+        with config.multi_set():
+            mood.publish()

@@ -7,7 +7,7 @@ from module.base.decorator import cached_property
 from module.base.utils import random_normal_distribution_int
 from module.campaign.sortie_status import (DIC_LIMIT, DIC_RECOVER_MAX, EMOTION_NOT_SHARED, FLEET_ORDER_SWAP,
                                            emotion_current, emotion_slots, emotion_speed, latest_emotion,
-                                           status_battle, status_update)
+                                           ship_mode, status_battle, status_update)
 from module.config.config import AzurLaneConfig
 from module.exception import ScriptEnd, ScriptError, RequestHumanTakeover
 from module.logger import logger
@@ -26,6 +26,7 @@ class FleetEmotion:
         self.fleet = fleet
         self.key = fleet if key is None else key
         self.current = 0
+        self.members = None
 
     @property
     def number(self):
@@ -58,7 +59,8 @@ class FleetEmotion:
             task = self.config.task.command
         except AttributeError:
             return None, None
-        if not isinstance(data, dict) or task in EMOTION_NOT_SHARED:
+        if (not isinstance(data, dict) or task in EMOTION_NOT_SHARED
+                or ship_mode(getattr(self.config, 'config_name', None))):
             return None, None
         return data, task
 
@@ -176,7 +178,12 @@ class FleetEmotion:
             logger.info(f'Fleet {self.key} expected_reduce is limited to 29 '
                         f'when Emotion Control=\"Keep Happy Bonus\"')
 
-        recover_count = (self.limit + expected_reduce - self.current) // self.speed
+        if self.members:
+            # A slightly happier but slower ship can be the last one to recover.
+            recover_count = max((self.limit + expected_reduce - value) // (speed // 10)
+                                for value, speed, _ in self.members)
+        else:
+            recover_count = (self.limit + expected_reduce - self.current) // self.speed
         recovered = (int(datetime.now().timestamp()) // 360 + recover_count + 1) * 360
         return datetime.fromtimestamp(recovered)
 
@@ -191,6 +198,7 @@ class Emotion:
             config (AzurLaneConfig):
         """
         self.config = config
+        self.ship_mood = None
         self.fleet_1 = FleetEmotion(self.config, fleet=1)
         self.fleet_2 = FleetEmotion(self.config, fleet=2)
         # Takes slot 1 when mob fleet is rotated to fleet 3
@@ -237,13 +245,42 @@ class Emotion:
         """
         Update emotion value. This should be called before doing anything.
         """
+        mood = self.ship_mood
+        if mood:
+            mood.advance(datetime.now().replace(microsecond=0))
         for fleet in self.all_fleets:
-            fleet.update()
+            if mood and fleet.key in mood.slots:
+                fleet.members = [mood.ships[k] for k in mood.keys(fleet.key)]
+                fleet.current, _, _ = min(fleet.members)
+            else:
+                fleet.members = None
+                fleet.update()
 
     def record(self):
         """
         Save current emotion value to config.
         """
+        mood = self.ship_mood
+        if mood:
+            with self.config.multi_set():
+                for fleet in self.all_fleets:
+                    if fleet.key not in mood.slots:
+                        continue
+                    keys = mood.keys(fleet.key)
+                    value, speed, floor = mood.minimum(keys)
+                    if fleet.current < value:
+                        # A low-mood popup identifies the fleet, not which member.
+                        # Keep a conservative local limit until the next verified visit.
+                        mood.reduce(fleet.key, value - fleet.current)
+                        mood.shared.clear()
+                        mood.links = {mood.task: mood.links[mood.task]}
+                    fleet.members = [mood.ships[k] for k in keys]
+                    prefix = f'Emotion_Fleet{fleet.key}'
+                    setattr(self.config, prefix + 'Recover', 'dormitory_floor_2' if floor == 'rest' else 'dormitory_floor_1')
+                    setattr(self.config, prefix + 'Oath', speed == (60 if floor == 'rest' else 50))
+                    self.config.set_record(**{fleet.value_name: fleet.current})
+                mood.publish()
+            return
         value = {}
         for fleet in self.all_fleets:
             value[fleet.value_name] = fleet.current
@@ -594,7 +631,11 @@ class Emotion:
         self.update()
 
         fleet = self.fleets[fleet_index - 1]
-        fleet.current -= self.reduce_per_battle
+        if self.ship_mood:
+            self.ship_mood.reduce(fleet.key, self.reduce_per_battle)
+            fleet.current = max(0, fleet.current - self.reduce_per_battle)
+        else:
+            fleet.current -= self.reduce_per_battle
         self.total_reduced += self.reduce_per_battle
         self.record()
         self.show()
