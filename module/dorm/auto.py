@@ -124,6 +124,8 @@ class DormPlacement(EmotionSync):
                 self.tap(1024, 665, 'DORM_CONFIRM')
                 return
             if page < max_swipes:
+                # The picker bounds retries itself. Preserve unrelated click history.
+                self.device.click_record_remove('DORM_SCROLL')
                 # Overlap rows so a face cannot jump from below 580 to above 105.
                 self.device.swipe((744, 560), (744, 365), duration=(.7, .8), name='DORM_SCROLL')
                 self.device.sleep(1.6)

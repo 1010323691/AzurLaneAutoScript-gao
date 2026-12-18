@@ -7,7 +7,6 @@ import pytest
 from module.dorm.portraits import match_floor, match_picker, sortie_portraits
 
 CAPTURES = Path('log/dorm1217')
-pytestmark = pytest.mark.skipif(not (CAPTURES / 'd3.png').exists(), reason='Private JP replay unavailable')
 
 
 def read(frame):
@@ -18,6 +17,8 @@ def read(frame):
 
 @pytest.fixture(scope='module')
 def refs():
+    if not (CAPTURES / 'd3.png').exists():
+        pytest.skip('Private JP replay unavailable')
     return sortie_portraits(read('d3'), 2)
 
 
@@ -78,7 +79,7 @@ def test_cross_stage_membership():
     from module.combat.ship_mood import descriptor, match_members
     from module.dorm.auto import surface_roster
     sp = CAPTURES.parent / 'event_20261216/spteams.png'
-    if not sp.exists() or not (CAPTURES / 'f1.png').exists():
+    if not sp.exists() or not (CAPTURES / 'd3.png').exists() or not (CAPTURES / 'f1.png').exists():
         pytest.skip('Private formation replay unavailable')
 
     def members(img, order, dedicated=True):

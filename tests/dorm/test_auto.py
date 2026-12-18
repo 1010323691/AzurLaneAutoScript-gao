@@ -62,3 +62,24 @@ def test_tagged_vacancy_on_dedicated_row():
     frame[195:237, 515:556] = template('vacant')
     targets, refs = surface_roster(frame, 'fleet1_mob_fleet2_boss', (1, 2), True)
     assert set(targets) == set(refs) == {'1-1', '2-1'}
+
+
+def test_picker_budget_preserves_other_clicks(monkeypatch):
+    from collections import deque
+
+    from module.device.device import Device
+    from module.dorm.auto import DormPlacement
+
+    device = object.__new__(Device)
+    device.click_record = deque(['DORM_SLOT'] + ['DORM_SCROLL'] * 8, maxlen=15)
+    device.config = SimpleNamespace(Emulator_ControlMethod='MaaTouch')
+    device.swipe_maatouch = Mock()
+    device.stuck_record_clear = Mock()
+    device.sleep = Mock()
+    device.screenshot = Mock()
+    picker = SimpleNamespace(device=device, refs={'2-4': None}, picker=lambda image: True)
+    monkeypatch.setattr('module.dorm.auto.match_picker', lambda *args, **kwargs: None)
+    with pytest.raises(ValueError, match='Ship 2-4 not found'):
+        DormPlacement.choose(picker, '2-4')
+    assert device.swipe_maatouch.call_count == 12
+    assert 'DORM_SLOT' in device.click_record
