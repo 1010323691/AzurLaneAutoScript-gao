@@ -3167,6 +3167,9 @@
       "EmotionTip": "Emotion {value}/{max}, control limit {limit} (the mark)",
       "NoEmotion": "Emotion calculation off"
     },
+    "EventSp": {
+      "Help": "Clear SP once per day. The switch resets when the event changes. SP runs independently of Event 2. Configure fleets and the oil limit under Daily Event SP."
+    },
     "Preset": {
       "Title": "Fleet Presets",
       "Help": "Save fleet, emotion settings (not emotion values) and submarine settings, switching writes them to both Main and Event",

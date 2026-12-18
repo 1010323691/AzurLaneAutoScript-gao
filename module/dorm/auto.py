@@ -104,7 +104,9 @@ class DormPlacement(EmotionSync):
         return score(image, 'picker', (720, 641, 1100, 696)) > .94
 
     def choose(self, key):
-        for page in range(9):
+        # Shorter swipes need more pages to cover the same part of the dock.
+        max_swipes = 12
+        for page in range(max_swipes + 1):
             image = self.device.screenshot()
             check(self.picker(image), 'Unknown picker')
             hit = match_picker(image, self.refs[key], strict=True)
@@ -121,8 +123,9 @@ class DormPlacement(EmotionSync):
                 check(self.picker(after) and score(after, 'selected', box) > .76, 'Selection not confirmed')
                 self.tap(1024, 665, 'DORM_CONFIRM')
                 return
-            if page < 8:
-                self.device.swipe((744, 560), (744, 265), duration=(.7, .8), name='DORM_SCROLL')
+            if page < max_swipes:
+                # Overlap rows so a face cannot jump from below 580 to above 105.
+                self.device.swipe((744, 560), (744, 365), duration=(.7, .8), name='DORM_SCROLL')
                 self.device.sleep(1.6)
         raise ValueError(f'Ship {key} not found')
 

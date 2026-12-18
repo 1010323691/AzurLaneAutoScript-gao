@@ -47,6 +47,7 @@ from module.campaign.fleet_preset import (PRESET_TASKS, preset_capture, preset_c
                                           preset_write)
 from module.campaign.sortie_status import build_groups, emotion_follow_fleet, format_time, ship_mode, status_file, status_read
 from module.config.config import AzurLaneConfig, Function
+from module.config.config_updater import ConfigUpdater
 from module.config.deep import deep_get, deep_iter, deep_set
 from module.config.env import IS_ON_PHONE_CLOUD
 from module.config.server import to_server
@@ -330,6 +331,11 @@ class AlasGUI(Frame):
         for group, arg_dict in deep_iter(self.ALAS_ARGS[task], depth=1):
             if self.set_group(group, arg_dict, config, task):
                 self.set_navigator(group)
+            if task == "Event2" and group == ["Campaign"] and "EventSp" in self.ALAS_ARGS:
+                # Reuse the actual scheduler pins so both pages edit the same task.
+                self.set_group(["Scheduler"], self.ALAS_ARGS["EventSp"]["Scheduler"],
+                               config, "EventSp", section="EventSp")
+                self.set_navigator(["EventSp"], title=t("Task.EventSp.name"))
         self.set_fleet3_active(task)
 
     def put_fleet_preset(self, task=None):
@@ -516,8 +522,9 @@ class AlasGUI(Frame):
         )
 
     @use_scope("groups")
-    def set_group(self, group, arg_dict, config, task):
+    def set_group(self, group, arg_dict, config, task, section=None):
         group_name = group[0]
+        section = section or group_name
         server = to_server(deep_get(config, "Alas.Emulator.PackageName", "cn"))
 
         output_list: List[Output] = []
@@ -566,6 +573,8 @@ class AlasGUI(Frame):
                 only_option = options[0]
                 if only_option in output_kwargs.get("option_bold", []):
                     output_kwargs["widget_type"] = "state"
+            if task == "EventSp" and group_name == "Campaign" and arg_name == "Event":
+                output_kwargs["widget_type"] = "state"
             # Options label
             options_label = []
             for opt in options:
@@ -582,15 +591,19 @@ class AlasGUI(Frame):
             o = put_output(output_kwargs)
             if o is not None:
                 # output will inherit current scope when created, override here
-                o.spec["scope"] = f"#pywebio-scope-group_{group_name}"
+                o.spec["scope"] = f"#pywebio-scope-group_{section}"
                 output_list.append(o)
 
         if not output_list:
             return 0
 
-        with use_scope(f"group_{group_name}"):
-            put_text(t(f"{group_name}._info.name"))
-            group_help = t(f"{group_name}._info.help")
+        with use_scope(f"group_{section}"):
+            if section == "EventSp":
+                put_text(t("Task.EventSp.name"))
+                group_help = t("Gui.EventSp.Help")
+            else:
+                put_text(t(f"{group_name}._info.name"))
+                group_help = t(f"{group_name}._info.help")
             if group_help != "":
                 put_text(group_help)
             put_html('<hr class="hr-group">')
@@ -600,7 +613,7 @@ class AlasGUI(Frame):
         return len(output_list)
 
     @use_scope("navigator")
-    def set_navigator(self, group):
+    def set_navigator(self, group, title=None):
         js = f"""
             $("#pywebio-scope-groups").scrollTop(
                 $("#pywebio-scope-group_{group[0]}").position().top
@@ -608,7 +621,7 @@ class AlasGUI(Frame):
             )
         """
         put_button(
-            label=t(f"{group[0]}._info.name"),
+            label=title or t(f"{group[0]}._info.name"),
             onclick=lambda: run_js(js),
             color="navigator",
         )
@@ -784,6 +797,11 @@ class AlasGUI(Frame):
                     modified.pop(k)
                     invalid.append(k)
                     logger.warning(f"Invalid value {v} for key {k}, skip saving.")
+            if "Event2.Campaign.Event" in valid and ConfigUpdater.sync_event_sp(
+                config, deep_get(config, "EventSp.Campaign.Event"),
+                explicit_enable="EventSp.Scheduler.Enable" in valid,
+            ):
+                pin["EventSp_Scheduler_Enable"] = to_pin_value(False)
             self.pin_remove_invalid_mark(valid)
             self.pin_set_invalid_mark(invalid)
             # Emotion follows game fleets when fleet numbers change

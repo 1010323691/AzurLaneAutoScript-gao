@@ -91,3 +91,38 @@ def test_cross_stage_membership():
     main = members(read('f1'), order, False)
     assert match_members(daily, event) == {f'1-{k}': f'2-{v}' for k, v in enumerate([2, 3, 1, 4, 5, 6], 1)}
     assert match_members(main, event) == {'1-1': '2-1', '2-1': '2-2', '2-2': '2-3'}
+
+
+def test_sp_training_resident_already_present():
+    root = CAPTURES.parent / 'sp1218'
+    if not (root / '02_match_floor.png').exists():
+        pytest.skip('Private SP dorm replay unavailable')
+    team = cv2.imread(str(root / '00_surface_roster.png'))
+    floor = cv2.imread(str(root / '02_match_floor.png'))
+    hits = match_floor(floor, sortie_portraits(team, 2), strict=True)
+    assert {slot: index for slot, (index, _) in hits.items()} == {0: 0, 2: 1, 3: 2, 4: 3}
+
+
+def test_sp_large_picker_portrait():
+    root = CAPTURES.parent / 'sp1218'
+    if not (root / '04_match_picker.png').exists():
+        pytest.skip('Private SP picker replay unavailable')
+    team = cv2.imread(str(root / '00_surface_roster.png'))
+    picker = cv2.imread(str(root / '04_match_picker.png'))
+    hit = match_picker(picker, sortie_portraits(team, 2)[4], strict=True)
+    assert hit and abs(hit.x - 820) < 10 and abs(hit.y - 378) < 10
+
+
+def test_sp_scroll_and_final_training_roster():
+    root = CAPTURES.parent / 'sp1218/scroll'
+    if not (root / '07_match_floor.png').exists():
+        pytest.skip('Private SP scroll replay unavailable')
+    team = cv2.imread(str(root / '00_surface_roster.png'))
+    portraits = sortie_portraits(team, 2)
+    for frame in ('05', '06'):
+        picker = cv2.imread(str(root / f'{frame}_match_picker.png'))
+        hit = match_picker(picker, portraits[5], strict=True)
+        assert hit and abs(hit.x - 661) < 10 and abs(hit.y - 250) < 10
+    floor = cv2.imread(str(root / '07_match_floor.png'))
+    hits = match_floor(floor, portraits, strict=True)
+    assert {slot: index for slot, (index, _) in hits.items()} == {i: i for i in range(6)}

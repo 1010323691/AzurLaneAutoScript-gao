@@ -56,7 +56,7 @@ def match_floor(image, portraits, strict=False):
     cards = [image[218:475, 141 + i * 170:299 + i * 170] for i in range(6)]
     found = {}
     for index, portrait in enumerate(portraits):
-        matches = [portrait_match(card, portrait, angles=(0, 10, -10), sizes=range(76, 105, 4))
+        matches = [portrait_match(card, portrait, angles=(0, 6, -6, 10, -10), sizes=range(76, 105, 4))
                    for card in cards]
         slot = unique_match(matches)
         if strict and slot is None and any(hit.score >= .80 for hit in matches):
@@ -77,7 +77,7 @@ def match_picker(image, portrait, strict=False):
     for x in columns:
         region = image[60:618, x:x + 138].copy()
         for _ in range(3):
-            hit = portrait_match(region, portrait, sizes=range(78, 99, 2))
+            hit = portrait_match(region, portrait, sizes=range(78, 109, 2))
             if hit.score < .70:
                 break
             matches.append(PortraitMatch(hit.score, x + hit.x, 60 + hit.y))
