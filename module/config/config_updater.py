@@ -677,6 +677,18 @@ class ConfigUpdater:
     def args(self):
         return read_file(filepath_args())
 
+    @staticmethod
+    def sync_event_sp(config, previous_event, explicit_enable=False):
+        """Bind SP to Event2 and report whether the GUI switch needs resetting."""
+        if 'Event2' not in config or 'EventSp' not in config:
+            return False
+        event = deep_get(config, 'Event2.Campaign.Event')
+        deep_set(config, 'EventSp.Campaign.Event', event)
+        if previous_event not in (None, 'campaign_main', event) and not explicit_enable:
+            deep_set(config, 'EventSp.Scheduler.Enable', False)
+            return True
+        return False
+
     def config_update(self, old, is_template=False):
         """
         Args:
@@ -721,6 +733,9 @@ class ConfigUpdater:
                     deep_set(new,
                              keys=f'{task}.Campaign.Event',
                              value=opts[0])
+        # Compare against the saved event before automatic seasonal updates.
+        self.sync_event_sp(new, deep_get(old, 'EventSp.Campaign.Event'))
+
         # War archive does not allow campaign_main
         for task in WAR_ARCHIVES:
             opts = deep_get(self.args, keys=f'{task}.Campaign.Event.option_{server}', default=[])
