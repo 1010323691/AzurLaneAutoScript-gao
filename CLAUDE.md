@@ -109,6 +109,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   24. **大世界商店买不进的商品不再反复点击**：日服 2026-12-03 `OpsiShop` 买「兵装実験報告書Ⅲ」（紫币 5，当时有 114，限购 1/1），点「交換」后弹窗关掉、什么也没得到，上游 `os_shop_buy_execute()` 又点商品、再点「交換」，到 `GameTooManyClickError`，接着重启游戏（又引出第 23 条的复刻页）。买不进的原因没看到：错误现场只有「交換」弹窗一张截图，点完后的提示没截到。
      - 现在点「交換」（`SHOP_BUY_CONFIRM` / `OS_SHOP_BUY_CONFIRM`）累计 `OSShop.SHOP_BUY_CONFIRM_RETRY`（3）次仍没出现获得物品，回到商店页时放弃这件商品，返回 False，由 `handle_port_supply_buy` 按上游的「cant be bought, skip」继续买下一件。每次运行都会重新尝试一遍（约 15 秒）。
      - 离线测试 `tests/os/test_os_shop_give_up.py`。还没在真机上跑过。
+  25. **深渊海域打不过 Boss 时推迟，不退出 Alas**：`OpsiAbyssal` 所有舰队轮流打 Boss 都输（`boss_clear` 返回 False）时，上游抛 `RequestHumanTakeover`，Alas 直接退出。2026-12-20 日服 72 号海域的深渊 Boss 把 4 支舰队全打败（D、C、D、C），Alas 停了 7 小时。
+     - 现在 `OpsiAbyssal.abyssal_fleets_exhausted()`：`map_exit()` 退出深渊海域，`zone_init()`，去港口 `fleet_repair(revert=False)`，`task_delay(server_update=True)` 推迟到服务器刷新后 `task_stop()`。
+     - 舰队实力不够时，每天会再用掉一个深渊记录仪、再输一次；长期打不过要关掉该任务。退出未打完的深渊海域时的弹窗由 `map_exit` 的 `handle_popup_confirm` 处理，还没在真机上跑过。离线测试 `tests/os/test_abyssal_exhausted.py`。
 - **用户环境**：Windows 平台，日服（`com.YoStarJP.AzurLane`），雷电模拟器 `emulator-5554`，低等级账号。
 
 ---
@@ -150,7 +153,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ./toolkit/python.exe -m dev_tools.button_extract
 
 # 单元测试：toolkit 里没有装 pytest；unittest 风格的测试可以直接跑
-./toolkit/python.exe -m unittest tests.alas.test_stuck_handle tests.alas.test_updater tests.campaign.test_fleet_auto_swap tests.commission.test_commission_unmet tests.commission.test_commission_blocked tests.combat.test_combat_defeat tests.campaign.test_low_emotion tests.campaign.test_fleet_boss_follow_gui tests.campaign.test_fleet_focus_by_switch tests.campaign.test_submarine_move_give_up tests.campaign.test_sortie_status tests.campaign.test_emotion_sync tests.campaign.test_fleet_rotate tests.campaign.test_fleet_preset tests.campaign.test_walk_unreachable tests.campaign.test_enhance_between_sorties tests.campaign.test_os_fleet_resume tests.os.test_zone_main tests.ui.test_capsule_rerun tests.os.test_os_shop_give_up tests.ocr.test_numpy_ocr tests.device.test_screenshot_benchmark tests.map_detection.test_lines
+./toolkit/python.exe -m unittest tests.alas.test_stuck_handle tests.alas.test_updater tests.campaign.test_fleet_auto_swap tests.commission.test_commission_unmet tests.commission.test_commission_blocked tests.combat.test_combat_defeat tests.campaign.test_low_emotion tests.campaign.test_fleet_boss_follow_gui tests.campaign.test_fleet_focus_by_switch tests.campaign.test_submarine_move_give_up tests.campaign.test_sortie_status tests.campaign.test_emotion_sync tests.campaign.test_fleet_rotate tests.campaign.test_fleet_preset tests.campaign.test_walk_unreachable tests.campaign.test_enhance_between_sorties tests.campaign.test_os_fleet_resume tests.os.test_zone_main tests.ui.test_capsule_rerun tests.os.test_os_shop_give_up tests.os.test_abyssal_exhausted tests.ocr.test_numpy_ocr tests.device.test_screenshot_benchmark tests.map_detection.test_lines
 ./toolkit/python.exe -m unittest tests.campaign.test_fleet_auto_swap.TestEmotionAutoSwap.test_swap_back
 
 # tests/island、tests/meowfficer 等目录的测试依赖 pytest，要先在 toolkit 里安装（会修改运行环境，先征得用户同意）
@@ -434,6 +437,7 @@ alas.py 的每个方法都在方法体内延迟 import，执行形式是 `Cls(co
 | 日志反复 `Click @ REWARD_1`，`Too many click for a button: REWARD_1`，委托推迟后又被主线叫回来 | 石油满了，委托奖励领不了（fork 第 21 条已处理） | 日志的 `commission rewards are blocked` |
 | 大世界侵蚀 1 刚开始就 `GameStuckError`，调用栈停在 `strategic_search_set_option`，日志最后是 `[zone_mode] random` 或 `Strategic search set option` | 日服弹窗布局变化，谜之商人选项被挤出可见区域（已改用上游修复，见 fork 第 22 条） | `module/os_handler/strategic.py` 的 `strategic_search_set_option`；`STRATEGIC_SEARCH_MERCHANT_CHECK` 素材 |
 | `OpsiShop` 报 `Too many click between 2 buttons: <商品>, SHOP_BUY_CONFIRM` | 点「交換」后弹窗关掉但没买到（fork 第 24 条已处理） | 日志的 `not received after 3 buy confirms` |
+| 深渊海域 `OpsiAbyssal` 之后 Alas 退出，日志最后是 `Unable to clear boss, fleets exhausted` | 舰队打不过深渊 Boss（fork 第 25 条后改为推迟到次日） | 日志的 `Unable to clear abyssal boss, fleets exhausted` |
 | 改动消失了 | 自动更新执行了 `git reset --hard` | 第 0 节；`git reflog` 可以看到 `reset: moving to origin/master` |
 | GUI 点更新后重启了，但版本没变，仍提示有更新 | 上游的 `git_install` 被 `AutoUpdate: false` 跳过（已修复）；现在更新失败时状态会显示失败 | GUI 日志 `Update Alas` 段落里 `git merge --ff-only` 的输出 |
 
