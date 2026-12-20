@@ -1,5 +1,4 @@
 from module.config.utils import get_os_reset_remain
-from module.exception import RequestHumanTakeover
 from module.logger import logger
 from module.os.map import OSMap
 
@@ -13,8 +12,8 @@ class OpsiAbyssal(OSMap):
 
         Raises:
             ActionPointLimit:
-            TaskEnd: If no more abyssal loggers.
-            RequestHumanTakeover: If unable to clear boss, fleets exhausted.
+            TaskEnd: If no more abyssal loggers,
+                or unable to clear boss (fleets exhausted, delayed to next server update).
         """
         logger.hr('OS clear abyssal', level=1)
         self.cl1_ap_preserve()
@@ -37,9 +36,30 @@ class OpsiAbyssal(OSMap):
         self.zone_init()
         result = self.run_abyssal()
         if not result:
-            raise RequestHumanTakeover
+            self.abyssal_fleets_exhausted()
 
         self.fleet_repair(revert=False)
+
+    def abyssal_fleets_exhausted(self):
+        """
+        All fleets failed to clear the abyssal boss.
+        Upstream raises RequestHumanTakeover which stops Alas,
+        so exit the zone, repair fleets and delay to next server update instead.
+
+        Raises:
+            TaskEnd:
+
+        Pages:
+            in: abyssal zone, boss not cleared
+            out: is_in_map, in azur port zone
+        """
+        logger.warning('Unable to clear abyssal boss, fleets exhausted. '
+                       'Exit zone, repair fleets and delay to next server update')
+        self.map_exit()
+        self.zone_init()
+        self.fleet_repair(revert=False)
+        self.config.task_delay(server_update=True)
+        self.config.task_stop()
 
     def os_abyssal(self):
         while True:
